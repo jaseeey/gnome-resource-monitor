@@ -6,6 +6,7 @@ Gio._promisify(Gio.Subprocess.prototype, 'communicate_utf8_async');
 const decoder = new TextDecoder();
 const MIB = 1024 * 1024;
 const GB = 1e9;
+const TB = 1e12;
 const SECTOR_BYTES = 512;
 const NVIDIA_VENDOR_ID = '0x10de';
 const CPU_SENSOR_DRIVERS = ['coretemp', 'k10temp', 'zenpower', 'cpu_thermal'];
@@ -492,24 +493,28 @@ export function readDiskUsage(mount) {
 /**
  * Formats a usage reading for the top bar as a percentage, the used size, used and total size, or the percentage with
  * used and total size, such as 95% (31.2/32GB). Sizes are in decimal GB (10^9 bytes), as GNOME System Monitor and Files
- * report them.
+ * report them, and in TB from 1000GB, such as 44% (1.7/3.9TB) or 80% (806GB/1TB).
  *
  * @param {Usage} usage - Used and total bytes.
  * @param {string} mode - One of percent, value, size or both.
- * @param {number} [decimals] - Decimal places for the GB values; trailing zeros are dropped.
+ * @param {number} [decimals] - Decimal places for the sizes; trailing zeros are dropped.
  * @returns {string} - The label text.
  */
 export function formatUsage(usage, mode, decimals = 1) {
     const percent = `${Math.round(ratio(usage) * 100)}%`;
-    const size = `${toGB(usage.used, decimals)}/${toGB(usage.total, decimals)}GB`;
-    if (mode === 'value') return `${toGB(usage.used, decimals)}GB`;
+    const [used, usedUnit] = scaleSize(usage.used, decimals);
+    const [total, totalUnit] = scaleSize(usage.total, decimals);
+    const size = usedUnit === totalUnit ? `${used}/${total}${totalUnit}` : `${used}${usedUnit}/${total}${totalUnit}`;
+    if (mode === 'value') return `${used}${usedUnit}`;
     if (mode === 'size') return size;
     if (mode === 'both') return `${percent} (${size})`;
     return percent;
 }
 
-function toGB(bytes, decimals) {
-    return Number((bytes / GB).toFixed(decimals));
+// Rounding decides the unit, so 999.96GB shows as 1TB rather than 1000GB.
+function scaleSize(bytes, decimals) {
+    const gigabytes = Number((bytes / GB).toFixed(decimals));
+    return gigabytes < 1000 ? [gigabytes, 'GB'] : [Number((bytes / TB).toFixed(decimals)), 'TB'];
 }
 
 /**

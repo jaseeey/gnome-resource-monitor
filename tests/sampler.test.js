@@ -79,6 +79,13 @@ check('parseNvidiaCsv skips unsupported rows', parseNvidiaCsv('0, GPU, [N/A], [N
 check('formatUsage percent', formatUsage({used: GB, total: 4 * GB}, 'percent'), '25%');
 check('formatUsage value', formatUsage({used: 1.5 * GB, total: 4 * GB}, 'value'), '1.5GB');
 check('formatUsage uses decimal GB', formatUsage({used: 0, total: 32 * GIB}, 'size'), '0/34.4GB');
+check('formatUsage shows TB from 1000GB', [
+    formatUsage({used: 1725.2 * GB, total: 3936.8 * GB}, 'both'),
+    formatUsage({used: 806 * GB, total: 1000 * GB}, 'size'),
+    formatUsage({used: 999.96 * GB, total: 2000 * GB}, 'value'),
+    formatUsage({used: 999.94 * GB, total: 2000 * GB}, 'value', 1),
+    formatUsage({used: 1725.2 * GB, total: 3936.8 * GB}, 'size', 2)
+], ['44% (1.7/3.9TB)', '806GB/1TB', '1TB', '999.9GB', '1.73/3.94TB']);
 check('formatRate value', formatRate({used: 123.4e6, total: 1e9}, 'value'), '123Mbps');
 check('formatUsage honours decimal places', formatUsage({used: 31.237 * GB, total: 32 * GB}, 'both', 2), '98% (31.24/32GB)');
 check('formatUsage with no decimal places', formatUsage({used: 31.6 * GB, total: 32 * GB}, 'value', 0), '32GB');

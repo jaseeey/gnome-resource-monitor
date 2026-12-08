@@ -57,7 +57,7 @@ Open the preferences from the extension's menu or the Extensions app.
 * **Top-bar area** and **Position in top bar**: the left, centre or right of the top bar, and the order among the
   other icons there
 
-Sizes are in decimal GB (10^9 bytes), as GNOME System Monitor and Files report them.
+Sizes are in decimal GB (10^9 bytes), as GNOME System Monitor and Files report them, and switch to TB from 1000GB.
 
 ## Development
 
