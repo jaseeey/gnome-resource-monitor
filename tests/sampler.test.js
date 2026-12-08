@@ -18,6 +18,7 @@ import {
 } from '../src/sampler.js';
 import {
     createSensor,
+    displayModeLabel,
     displayModeOf,
     formatSensor,
     hasSize,
@@ -128,5 +129,11 @@ check('network icons',
     [sensorIcon('net-down:eth'), sensorIcon('net-up:eth')], ['download-symbolic', 'upload-symbolic']);
 check('listNetworkInterfaces skips loopback', listNetworkInterfaces().includes('lo'), false);
 check('readNetCounters reads loopback', readNetCounters().has('lo'), true);
+check('displayModeLabel uses GB for memory',
+    ['percent', 'value', 'size', 'both'].map(mode => displayModeLabel('memory', mode)),
+    ['Percentage: 98%', 'Value: 31.2GB', 'Value/max: 31.2/32GB', 'Both: 98% (31.2/32GB)']);
+check('displayModeLabel uses Mbps for network',
+    ['percent', 'value', 'size', 'both'].map(mode => displayModeLabel('net-down:eth', mode)),
+    ['Percentage: 12%', 'Value: 123Mbps', 'Value/max: 123/1000Mbps', 'Both: 12% (123/1000Mbps)']);
 print(failures ? `${failures} failed` : 'all passed');
 imports.system.exit(failures ? 1 : 0);

@@ -7,6 +7,7 @@ import { listNetworkInterfaces, readGpus, readLinkSpeed, readMemory } from './sa
 import {
     createSensor,
     DISPLAY_MODES,
+    displayModeLabel,
     displayModeOf,
     hasSize,
     isNetKind,
@@ -171,7 +172,7 @@ class SensorsEditor {
     #buildDisplayRow(sensor, expander) {
         const row = new Adw.ComboRow({
             title: 'Show',
-            model: Gtk.StringList.new(DISPLAY_MODES.map(([, label]) => label)),
+            model: Gtk.StringList.new(DISPLAY_MODES.map(([mode]) => displayModeLabel(sensor.kind, mode))),
             selected: Math.max(DISPLAY_MODES.findIndex(([mode]) => mode === sensor.display), 0)
         });
         row.connect('notify::selected', () => {

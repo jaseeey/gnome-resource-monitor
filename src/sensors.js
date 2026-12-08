@@ -3,9 +3,9 @@ import { formatRate, formatUsage, ratio, usageLevel, valueLevel } from './sample
 
 export const DISPLAY_MODES = [
     ['percent', 'Percentage'],
-    ['value', 'Value (31.2GB)'],
-    ['size', 'Value/max (31.2/32GB)'],
-    ['both', 'Percentage (value/max)']
+    ['value', 'Value'],
+    ['size', 'Value/max'],
+    ['both', 'Both']
 ];
 
 const ICONS = {
@@ -16,6 +16,8 @@ const ICONS = {
     'net-up': 'upload-symbolic'
 };
 const DIRECTIONS = {'net-down': 'download', 'net-up': 'upload'};
+const EXAMPLE_USAGE = {used: 31.2 * 1024 ** 3, total: 32 * 1024 ** 3};
+const EXAMPLE_RATE = {used: 123, total: 1000};
 const DEFAULT_WARNING = 75;
 const DEFAULT_CRITICAL = 90;
 const FALLBACK_LINK_SPEED = 1000;
@@ -78,6 +80,19 @@ export function formatSensor(sensor, reading) {
 export function sensorLevel(sensor, reading) {
     if (isNetKind(sensor.kind)) return valueLevel(reading.used, sensor.warning, sensor.critical);
     return usageLevel(ratio(reading), sensor.warning, sensor.critical);
+}
+
+/**
+ * Returns a display mode's name with an example in the resource's unit, such as Value: 123Mbps for a network sensor.
+ *
+ * @param {string} kind - The resource, such as memory or net-down:enp7s0.
+ * @param {string} mode - One of percent, value, size or both.
+ * @returns {string} - The label for the display mode.
+ */
+export function displayModeLabel(kind, mode) {
+    const [, name] = DISPLAY_MODES.find(([value]) => value === mode) ?? DISPLAY_MODES[0];
+    const example = formatSensor({kind, display: mode}, isNetKind(kind) ? EXAMPLE_RATE : EXAMPLE_USAGE);
+    return `${name}: ${example}`;
 }
 
 /**
