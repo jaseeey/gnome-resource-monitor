@@ -87,8 +87,8 @@ check('hasSize is false only for CPU',
     [hasSize('cpu'), hasSize('memory'), hasSize('gpu:amd-card1')], [false, true, true]);
 check('isGpuKind', [isGpuKind('gpu:nvidia-0'), isGpuKind('swap')], [true, false]);
 check('sensorIcon', [sensorIcon('cpu'), sensorIcon('gpu:nvidia-0')], ['processor-symbolic', 'gpu-symbolic']);
-check('sensorName uses the GPU model', sensorName('gpu:nvidia-0', new Map([['gpu:nvidia-0', 'RTX']])), 'RTX VRAM');
-check('sensorName falls back to the GPU id', sensorName('gpu:nvidia-1', new Map()), 'nvidia-1 VRAM');
+check('sensorName uses the GPU model', sensorName('gpu:nvidia-0', new Map([['gpu:nvidia-0', 'RTX']])), 'VRAM (RTX)');
+check('sensorName falls back to the GPU id', sensorName('gpu:nvidia-1', new Map()), 'VRAM (nvidia-1)');
 const NET_DEV = 'Inter-|   Receive |  Transmit\n face |bytes packets|bytes\n'
     + '    lo: 100 1 0 0 0 0 0 0 100 1 0 0 0 0 0 0\n'
     + 'enp7s0: 5000 4 0 0 0 0 0 3 1000 1 0 0 0 0 0 0\n';
@@ -124,7 +124,8 @@ check('formatSensor formats network rates',
     formatSensor({kind: 'net-down:eth', display: 'size'}, {used: 40, total: 1000}), '40/1000Mbps');
 check('network kind helpers',
     [isNetKind('net-up:eth'), netInterface('net-up:eth'), sensorName('net-down:eth', new Map())],
-    [true, 'eth', 'eth download']);
+    [true, 'eth', 'Downstream (eth)']);
+check('sensorName names upstream', sensorName('net-up:eth', new Map()), 'Upstream (eth)');
 check('network icons',
     [sensorIcon('net-down:eth'), sensorIcon('net-up:eth')], ['download-symbolic', 'upload-symbolic']);
 check('listNetworkInterfaces skips loopback', listNetworkInterfaces().includes('lo'), false);

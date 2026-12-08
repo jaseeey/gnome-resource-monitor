@@ -143,7 +143,7 @@ class SensorsEditor {
     #buildRow(sensor) {
         const resource = this.#resources.get(sensor.kind);
         const total = resource?.total ?? 0;
-        const row = new Adw.ExpanderRow({title: resource?.name ?? `${sensorName(sensor.kind, new Map())} (not detected)`});
+        const row = new Adw.ExpanderRow({title: resource?.name ?? `${sensorName(sensor.kind, new Map())} · not detected`});
         row.add_suffix(this.#buildRemoveButton(sensor));
         if (hasSize(sensor.kind)) {
             row.add_row(this.#buildDisplayRow(sensor, row));

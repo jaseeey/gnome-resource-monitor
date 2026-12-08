@@ -15,7 +15,7 @@ const ICONS = {
     'net-down': 'download-symbolic',
     'net-up': 'upload-symbolic'
 };
-const DIRECTIONS = {'net-down': 'download', 'net-up': 'upload'};
+const DIRECTIONS = {'net-down': 'Downstream', 'net-up': 'Upstream'};
 const EXAMPLE_USAGE = {used: 31.2 * 1024 ** 3, total: 32 * 1024 ** 3};
 const EXAMPLE_RATE = {used: 123, total: 1000};
 const DEFAULT_WARNING = 75;
@@ -144,8 +144,8 @@ export function sensorIcon(kind) {
  */
 export function sensorName(kind, gpuNames) {
     if (NAMES[kind]) return NAMES[kind];
-    if (isNetKind(kind)) return `${netInterface(kind)} ${DIRECTIONS[kind.split(':')[0]]}`;
-    return `${gpuNames.get(kind) ?? kind.slice(4)} VRAM`;
+    if (isNetKind(kind)) return `${DIRECTIONS[kind.split(':')[0]]} (${netInterface(kind)})`;
+    return `VRAM (${gpuNames.get(kind) ?? kind.slice(4)})`;
 }
 
 /**
