@@ -3,8 +3,9 @@ import Gdk from 'gi://Gdk';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
-import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
+import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 import {
+    GB,
     listDisks,
     listMounts,
     listNetworkInterfaces,
@@ -22,6 +23,7 @@ import {
     hasDecimals,
     hasDisplayModes,
     loadSensors,
+    MAX_DECIMALS,
     RATE_UNITS,
     saveSensors,
     sensorFamily,
@@ -30,7 +32,6 @@ import {
     thresholdUnit
 } from './sensors.js';
 
-const GB = 1e9;
 const PANEL_BOXES = [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']];
 const DECIMALS_SUBTITLES = {size: 'For GB values', rate: 'For rates', temperature: 'For temperatures'};
 const LICENSE_URL = 'https://www.gnu.org/licenses/old-licenses/gpl-2.0.html';
@@ -75,16 +76,6 @@ export default class ResourceMonitorPreferences extends ExtensionPreferences {
         window.add(page);
     }
 
-    #addStyles(window) {
-        const css = new Gtk.CssProvider();
-        css.load_from_string(PREFS_CSS);
-        Gtk.StyleContext.add_provider_for_display(window.get_display(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
-        window.connect('close-request', () => {
-            Gtk.StyleContext.remove_provider_for_display(window.get_display(), css);
-            return false;
-        });
-    }
-
     async #readResources() {
         const {memory, swap} = readMemory();
         const {gpus} = await readGpus(null);
@@ -107,6 +98,16 @@ export default class ResourceMonitorPreferences extends ExtensionPreferences {
             })
         ];
         return new Map(resources.map(([category, kind, total]) => [kind, {category, name: sensorName(kind, names), total}]));
+    }
+
+    #addStyles(window) {
+        const css = new Gtk.CssProvider();
+        css.load_from_string(PREFS_CSS);
+        Gtk.StyleContext.add_provider_for_display(window.get_display(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
+        window.connect('close-request', () => {
+            Gtk.StyleContext.remove_provider_for_display(window.get_display(), css);
+            return false;
+        });
     }
 
     #buildGeneralGroup(settings) {
@@ -188,6 +189,13 @@ class SensorsEditor {
     #sensors = [];
     #savedJson = '';
     #isSyncing = false;
+    /**
+     * Builds the sensors group and keeps it in step with the stored configuration until the window closes.
+     *
+     * @param {Gio.Settings} settings - The extension settings holding the sensor configuration.
+     * @param {Map<string,{category:string,name:string,total:number}>} resources - The detected resources by sensor kind.
+     * @param {Adw.PreferencesWindow} window - The window the group is shown in, used for actions and cleanup.
+     */
     constructor(settings, resources, window) {
         this.#settings = settings;
         this.#resources = resources;
@@ -203,15 +211,6 @@ class SensorsEditor {
             settings.disconnect(changedId);
             return false;
         });
-    }
-
-    /**
-     * The preferences group holding the sensor rows.
-     *
-     * @returns {Adw.PreferencesGroup} - The group to add to a page.
-     */
-    get group() {
-        return this.#group;
     }
 
     #buildAddButton(window) {
@@ -248,6 +247,12 @@ class SensorsEditor {
         this.#save();
         this.#reload();
         this.#rows.at(-1).expanded = true;
+    }
+
+    #onSensorsChanged() {
+        if (JSON.stringify(loadSensors(this.#settings)) !== this.#savedJson) {
+            this.#reload();
+        }
     }
 
     #reload() {
@@ -414,7 +419,7 @@ class SensorsEditor {
     }
 
     #buildDecimalsRow(sensor, displayRow) {
-        const row = Adw.SpinRow.new_with_range(0, 2, 1);
+        const row = Adw.SpinRow.new_with_range(0, MAX_DECIMALS, 1);
         row.set({
             title: 'Decimal places',
             subtitle: DECIMALS_SUBTITLES[sensorFamily(sensor.kind)],
@@ -444,26 +449,12 @@ class SensorsEditor {
             row.add_suffix(new Gtk.Label({label: view.unit, css_classes: ['dim-label']}));
             return {...view, spin};
         });
-        const showValue = value => {
-            this.#isSyncing = true;
-            for (const {spin, toView} of views) {
-                spin.value = toView(value);
-            }
-            this.#isSyncing = false;
-        };
-        const setValue = value => {
-            const ordered = key === 'warning' ? Math.min(value, sensor.critical) : Math.max(value, sensor.warning);
-            sensor[key] = ordered;
-            showValue(ordered);
-            this.#save();
-            this.#updateSummary(sensor, expander);
-        };
-        showValue(sensor[key]);
+        this.#showThreshold(views, sensor[key]);
         // Re-parsing the rounded text on focus-out reports the displayed value; ignore it so the pinned value does not drift.
         for (const {spin, toView, toStored, digits} of views) {
             spin.connect('value-changed', () => {
                 if (!this.#isSyncing && !this.#isShownValue(spin.value, toView(sensor[key]), digits)) {
-                    setValue(toStored(spin.value));
+                    this.#setThreshold(sensor, key, expander, views, toStored(spin.value));
                 }
             });
         }
@@ -511,11 +502,6 @@ class SensorsEditor {
         return total > 0 ? [rate, percent] : [rate];
     }
 
-    // Any value within half a displayed step is what the field shows, however GTK rounded the text.
-    #isShownValue(value, stored, digits) {
-        return Math.abs(value - stored) <= 0.5 * 10 ** -digits + 1e-9;
-    }
-
     #buildSpinButton(upper, step, digits) {
         return new Gtk.SpinButton({
             adjustment: new Gtk.Adjustment({lower: 0, upper, step_increment: step, page_increment: step * 10}),
@@ -523,6 +509,27 @@ class SensorsEditor {
             width_chars: 6,
             valign: Gtk.Align.CENTER
         });
+    }
+
+    // Any value within half a displayed step is what the field shows, however GTK rounded the text.
+    #isShownValue(value, stored, digits) {
+        return Math.abs(value - stored) <= 0.5 * 10 ** -digits + 1e-9;
+    }
+
+    #setThreshold(sensor, key, expander, views, value) {
+        const ordered = key === 'warning' ? Math.min(value, sensor.critical) : Math.max(value, sensor.warning);
+        sensor[key] = ordered;
+        this.#showThreshold(views, ordered);
+        this.#save();
+        this.#updateSummary(sensor, expander);
+    }
+
+    #showThreshold(views, value) {
+        this.#isSyncing = true;
+        for (const {spin, toView} of views) {
+            spin.value = toView(value);
+        }
+        this.#isSyncing = false;
     }
 
     #save() {
@@ -540,9 +547,12 @@ class SensorsEditor {
         row.subtitle = sensor.label ? `[${sensor.label}] · ${details}` : details;
     }
 
-    #onSensorsChanged() {
-        if (JSON.stringify(loadSensors(this.#settings)) !== this.#savedJson) {
-            this.#reload();
-        }
+    /**
+     * The preferences group holding the sensor rows.
+     *
+     * @returns {Adw.PreferencesGroup} - The group to add to a page.
+     */
+    get group() {
+        return this.#group;
     }
 }

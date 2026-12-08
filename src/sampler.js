@@ -5,7 +5,7 @@ Gio._promisify(Gio.Subprocess.prototype, 'communicate_utf8_async');
 
 const decoder = new TextDecoder();
 const MIB = 1024 * 1024;
-const GB = 1e9;
+export const GB = 1e9;
 const TB = 1e12;
 const SECTOR_BYTES = 512;
 const NVIDIA_VENDOR_ID = '0x10de';
@@ -14,15 +14,16 @@ const CPU_SENSOR_DRIVERS = ['coretemp', 'k10temp', 'zenpower', 'cpu_thermal'];
 const CPU_PACKAGE_LABELS = [/^Tdie$/, /^(Package id \d+|Tctl)$/];
 const RATE_PREFIXES = [[1e9, 'G'], [1e6, 'M'], [1e3, 'K']];
 
-export const FIXED_RATE_UNITS = {'Kbps': 1e3, 'Mbps': 1e6, 'Gbps': 1e9, 'KB/s': 8e3, 'MB/s': 8e6, 'GB/s': 8e9};
 let lastNvidiaGpus = [];
 
+export const FIXED_RATE_UNITS = {'Kbps': 1e3, 'Mbps': 1e6, 'Gbps': 1e9, 'KB/s': 8e3, 'MB/s': 8e6, 'GB/s': 8e9};
+
 /**
- * Computes CPU utilisation between two samples of the aggregate `cpu` line in /proc/stat.
+ * Computes CPU utilization between two samples of the aggregate `cpu` line in /proc/stat.
  *
  * @param {number[]|null} previous - The previous sample, or null when there is none yet.
  * @param {number[]} current - The current sample from parseCpuTimes.
- * @returns {number} - Utilisation in the range 0 to 1.
+ * @returns {number} - Utilization in the range 0 to 1.
  */
 export function cpuUsage(previous, current) {
     if (!previous) return 0;
@@ -106,7 +107,7 @@ export function readCpuTemperature(hwmonPath = '/sys/class/hwmon') {
         if (CPU_SENSOR_DRIVERS.includes(readOptionalText(`${dir}/name`))) {
             const inputs = listOptionalNames(dir)
                 .filter(name => /^temp\d+_input$/.test(name))
-                .sort((a, b) => parseInt(a.slice(4)) - parseInt(b.slice(4)));
+                .sort((a, b) => Number(a.slice(4)) - Number(b.slice(4)));
             const labelOf = name => readOptionalText(`${dir}/${name.replace('_input', '_label')}`);
             const input = CPU_PACKAGE_LABELS.map(label => inputs.find(name => label.test(labelOf(name)))).find(Boolean)
                 ?? inputs[0];
@@ -121,7 +122,7 @@ export function readCpuTemperature(hwmonPath = '/sys/class/hwmon') {
  * Reads VRAM usage of every GPU that reports it: AMD cards through sysfs and NVIDIA cards through nvidia-smi. A source
  * that fails is reported in errors without hiding the GPUs of the other source.
  *
- * @param {Gio.Cancellable} cancellable - Cancels the nvidia-smi query.
+ * @param {Gio.Cancellable|null} cancellable - Cancels the nvidia-smi query.
  * @returns {Promise<{gpus: GpuUsage[], errors: Error[]}>} - One entry per GPU with dedicated memory, and any read errors.
  */
 export async function readGpus(cancellable) {
@@ -132,10 +133,6 @@ export async function readGpus(cancellable) {
             .filter(result => result.status === 'rejected' && !isCancelled(result.reason))
             .map(result => result.reason)
     };
-}
-
-function isCancelled(err) {
-    return err instanceof GLib.Error && err.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED);
 }
 
 /**
@@ -166,20 +163,6 @@ export function readAmdGpus(drmPath = '/sys/class/drm') {
     return gpus;
 }
 
-function listCards(drmPath) {
-    return listNames(drmPath)
-        .filter(name => /^card\d+$/.test(name))
-        .sort((a, b) => Number(a.slice(4)) - Number(b.slice(4)));
-}
-
-function readOptionalText(path) {
-    try {
-        return readText(path).trim();
-    } catch {
-        return '';
-    }
-}
-
 // Reading load or temperature wakes a runtime-suspended card, so a sleeping card is reported idle instead.
 function readAmdActivity(device) {
     if (isRuntimeSuspended(device)) return {load: 0, temperature: null};
@@ -200,7 +183,7 @@ function readMillidegrees(path) {
  * installed. Once the GPUs are known, it skips the query while every NVIDIA card is runtime-suspended, since it would
  * wake them, and reports the last GPUs as idle with no temperature.
  *
- * @param {Gio.Cancellable} cancellable - Cancels the query.
+ * @param {Gio.Cancellable|null} cancellable - Cancels the query.
  * @returns {Promise<GpuUsage[]>} - One entry per NVIDIA GPU.
  */
 export async function readNvidiaGpus(cancellable) {
@@ -231,6 +214,12 @@ function areNvidiaCardsSuspended(drmPath = '/sys/class/drm') {
         .filter(card => readOptionalText(`${drmPath}/${card}/device/vendor`) === NVIDIA_VENDOR_ID)
         .map(card => isRuntimeSuspended(`${drmPath}/${card}/device`));
     return statuses.length > 0 && statuses.every(Boolean);
+}
+
+function listCards(drmPath) {
+    return listNames(drmPath)
+        .filter(name => /^card\d+$/.test(name))
+        .sort((a, b) => Number(a.slice(4)) - Number(b.slice(4)));
 }
 
 function isRuntimeSuspended(device) {
@@ -270,6 +259,10 @@ export function parseNvidiaCsv(text) {
 function toOptionalNumber(text) {
     const value = Number(text || NaN);
     return Number.isFinite(value) ? value : null;
+}
+
+function isCancelled(err) {
+    return err instanceof GLib.Error && err.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED);
 }
 
 /**
@@ -371,20 +364,20 @@ export function partitionsOfDevice(device, classPath = '/sys/class/block') {
     return underlyingDevices(GLib.path_get_basename(readLinkOr(device, device)), classPath);
 }
 
-function underlyingDevices(name, classPath) {
-    const entry = `${classPath}/${name}`;
-    if (!GLib.file_test(entry, GLib.FileTest.EXISTS)) return [];
-    const slaves = listOptionalNames(`${entry}/slaves`).sort();
-    if (slaves.length === 0) return [name];
-    return [...new Set(slaves.flatMap(slave => underlyingDevices(slave, classPath)))];
-}
-
 function readLinkOr(path, fallback) {
     try {
         return GLib.file_read_link(path);
     } catch {
         return fallback;
     }
+}
+
+function underlyingDevices(name, classPath) {
+    const entry = `${classPath}/${name}`;
+    if (!GLib.file_test(entry, GLib.FileTest.EXISTS)) return [];
+    const slaves = listOptionalNames(`${entry}/slaves`).sort();
+    if (slaves.length === 0) return [name];
+    return [...new Set(slaves.flatMap(slave => underlyingDevices(slave, classPath)))];
 }
 
 /**
@@ -570,16 +563,16 @@ export function formatTemperature(celsius, decimals = 0) {
  * Returns the used fraction of a reading, treating an empty total as unused.
  *
  * @param {Usage} usage - Used and total bytes.
- * @returns {number} - Utilisation in the range 0 to 1.
+ * @returns {number} - Utilization in the range 0 to 1.
  */
 export function ratio(usage) {
     return usage.total > 0 ? Math.min(Math.max(usage.used / usage.total, 0), 1) : 0;
 }
 
 /**
- * Classifies a utilisation fraction against the warning and critical percentage thresholds.
+ * Classifies a utilization fraction against the warning and critical percentage thresholds.
  *
- * @param {number} fraction - Utilisation in the range 0 to 1.
+ * @param {number} fraction - Utilization in the range 0 to 1.
  * @param {number} warning - The warning threshold as a percentage.
  * @param {number} critical - The critical threshold as a percentage.
  * @returns {string} - One of normal, warning or critical.
@@ -602,14 +595,17 @@ export function valueLevel(value, warning, critical) {
     return 'normal';
 }
 
-function listNames(path) {
-    const names = [];
-    const enumerator = Gio.File.new_for_path(path).enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
-    for (let info = enumerator.next_file(null); info; info = enumerator.next_file(null)) {
-        names.push(info.get_name());
+function readOptionalText(path) {
+    try {
+        return readText(path).trim();
+    } catch {
+        return '';
     }
-    enumerator.close(null);
-    return names;
+}
+
+function readText(path) {
+    const [, bytes] = GLib.file_get_contents(path);
+    return decoder.decode(bytes);
 }
 
 function listOptionalNames(path) {
@@ -620,15 +616,22 @@ function listOptionalNames(path) {
     }
 }
 
-function readText(path) {
-    const [, bytes] = GLib.file_get_contents(path);
-    return decoder.decode(bytes);
+function listNames(path) {
+    const names = [];
+    const enumerator = Gio.File.new_for_path(path).enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
+    for (let info = enumerator.next_file(null); info; info = enumerator.next_file(null)) {
+        names.push(info.get_name());
+    }
+    enumerator.close(null);
+    return names;
 }
 
 /**
+ * A reading measured against a limit, shared by every sensor family.
+ *
  * @typedef {Object} Usage
- * @property {number} used - Used bytes.
- * @property {number} total - Total bytes.
+ * @property {number} used - Used bytes, a percentage over a total of 100, degrees Celsius, or a rate in the stored unit.
+ * @property {number} total - Total bytes, 100 for percentages, the maximum rate, or 0 when there is no maximum.
  */
 
 /**
@@ -637,7 +640,7 @@ function readText(path) {
  * @property {string} name - The GPU model name.
  * @property {number} used - Used VRAM in bytes.
  * @property {number} total - Total VRAM in bytes.
- * @property {number|null} load - GPU utilisation as a percentage, or null when it is not reported.
+ * @property {number|null} load - GPU utilization as a percentage, or null when it is not reported.
  * @property {number|null} temperature - GPU temperature in degrees Celsius, or null when it is not reported.
  */
 

@@ -67,7 +67,7 @@ const EXAMPLE_DISK_RATE = {used: 123, total: 0};
 const EXAMPLE_TEMPERATURE = {used: 62, total: 0};
 const DEFAULT_THRESHOLDS = {percent: [75, 90], size: [75, 90], rate: [75, 90], temperature: [80, 95]};
 const LEVELS = ['normal', 'warning', 'critical'];
-const MAX_DECIMALS = 2;
+export const MAX_DECIMALS = 2;
 const FALLBACK_RATE_MAXIMUM = 1000;
 const NET_BITS_PER_UNIT = 1e6;
 const DISK_BITS_PER_UNIT = 8e6;
@@ -103,26 +103,6 @@ function normalizeSensor(entry) {
 }
 
 /**
- * Stores the sensors in top-bar order and clears the earlier format, so it is only ever carried over once.
- *
- * @param {Gio.Settings} settings - The extension settings.
- * @param {Sensor[]} sensors - The sensors to store.
- */
-export function saveSensors(settings, sensors) {
-    const entries = sensors.map(sensor => ({
-        kind: GLib.Variant.new_string(sensor.kind),
-        display: GLib.Variant.new_string(sensor.display),
-        warning: GLib.Variant.new_double(sensor.warning),
-        critical: GLib.Variant.new_double(sensor.critical),
-        decimals: GLib.Variant.new_uint32(sensor.decimals),
-        unit: GLib.Variant.new_string(sensor.unit),
-        label: GLib.Variant.new_string(sensor.label)
-    }));
-    settings.set_value('sensor-config', new GLib.Variant('aa{sv}', entries));
-    settings.reset('sensors');
-}
-
-/**
  * Creates a sensor with default thresholds: 80 and 95 degrees for temperatures, and otherwise 75% and 90% of the
  * resource, which for rate sensors is the maximum rate (the link speed for network sensors), or 1000 when it is unknown.
  *
@@ -145,10 +125,30 @@ export function createSensor(kind, maximum = 0) {
 }
 
 /**
+ * Stores the sensors in top-bar order and clears the earlier format, so it is only ever carried over once.
+ *
+ * @param {Gio.Settings} settings - The extension settings.
+ * @param {Sensor[]} sensors - The sensors to store.
+ */
+export function saveSensors(settings, sensors) {
+    const entries = sensors.map(sensor => ({
+        kind: GLib.Variant.new_string(sensor.kind),
+        display: GLib.Variant.new_string(sensor.display),
+        warning: GLib.Variant.new_double(sensor.warning),
+        critical: GLib.Variant.new_double(sensor.critical),
+        decimals: GLib.Variant.new_uint32(sensor.decimals),
+        unit: GLib.Variant.new_string(sensor.unit),
+        label: GLib.Variant.new_string(sensor.label)
+    }));
+    settings.set_value('sensor-config', new GLib.Variant('aa{sv}', entries));
+    settings.reset('sensors');
+}
+
+/**
  * Formats a sensor's reading for the top bar, after its label in square brackets when it has one, such as [Work] 54%.
  *
  * @param {Sensor} sensor - The sensor.
- * @param {Usage} reading - The reading.
+ * @param {import('./sampler.js').Usage} reading - The reading.
  * @returns {string} - The label text.
  */
 export function formatTopBar(sensor, reading) {
@@ -157,29 +157,11 @@ export function formatTopBar(sensor, reading) {
 }
 
 /**
- * Formats a sensor's reading in its display mode.
- *
- * @param {Sensor} sensor - The sensor.
- * @param {Usage} reading - The reading.
- * @returns {string} - The label text.
- */
-export function formatSensor(sensor, reading) {
-    const {kind, decimals} = sensor;
-    const family = sensorFamily(kind);
-    if (family === 'temperature') return formatTemperature(reading.used, decimals);
-    if (family === 'rate') {
-        const bits = isNetKind(kind) ? NET_BITS_PER_UNIT : DISK_BITS_PER_UNIT;
-        return formatRate({used: reading.used * bits, total: reading.total * bits}, sensor.display, decimals, sensor.unit);
-    }
-    return formatUsage(reading, displayModeOf(sensor), decimals);
-}
-
-/**
  * Classifies a sensor's reading against its thresholds. A sensor only drops back from a level once its value falls
  * below that level's threshold by the switch-back margin, so a value hovering at a threshold does not flicker.
  *
  * @param {Sensor} sensor - The sensor.
- * @param {Usage} reading - The reading.
+ * @param {import('./sampler.js').Usage} reading - The reading.
  * @param {string} [previous] - The level shown before this reading: normal, warning or critical.
  * @param {number} [margin] - The switch-back margin as a percentage of the threshold.
  * @returns {string} - One of normal, warning or critical.
@@ -221,6 +203,24 @@ function exampleReading(kind) {
 }
 
 /**
+ * Formats a sensor's reading in its display mode.
+ *
+ * @param {Sensor} sensor - The sensor.
+ * @param {import('./sampler.js').Usage} reading - The reading.
+ * @returns {string} - The label text.
+ */
+export function formatSensor(sensor, reading) {
+    const {kind, decimals} = sensor;
+    const family = sensorFamily(kind);
+    if (family === 'temperature') return formatTemperature(reading.used, decimals);
+    if (family === 'rate') {
+        const bits = isNetKind(kind) ? NET_BITS_PER_UNIT : DISK_BITS_PER_UNIT;
+        return formatRate({used: reading.used * bits, total: reading.total * bits}, sensor.display, decimals, sensor.unit);
+    }
+    return formatUsage(reading, displayModeOf(sensor), decimals);
+}
+
+/**
  * Returns the display mode a sensor can actually use: percentages for CPU and GPU load, the value for temperatures and
  * disk rates, and the chosen mode otherwise.
  *
@@ -240,6 +240,14 @@ export function displayModeOf(sensor) {
  */
 export function hasDisplayModes(kind) {
     return sensorFamily(kind) === 'size' || isNetKind(kind);
+}
+
+function defaultDecimals(kind) {
+    return sensorFamily(kind) === 'size' ? 1 : 0;
+}
+
+function defaultUnit(kind) {
+    return kindType(kind).startsWith('disk-') ? 'bytes' : 'bits';
 }
 
 /**
@@ -264,34 +272,6 @@ export function thresholdUnit(sensor) {
     const unit = FIXED_RATE_UNITS[sensor.unit] ? sensor.unit : automatic;
     const storedBits = isNetKind(sensor.kind) ? NET_BITS_PER_UNIT : DISK_BITS_PER_UNIT;
     return [unit, storedBits / FIXED_RATE_UNITS[unit]];
-}
-
-function defaultDecimals(kind) {
-    return sensorFamily(kind) === 'size' ? 1 : 0;
-}
-
-function defaultUnit(kind) {
-    return kindType(kind).startsWith('disk-') ? 'bytes' : 'bits';
-}
-
-/**
- * Returns the family of a resource, which decides how it is read, shown and thresholded.
- *
- * @param {string} kind - The resource, such as cpu or disk:/home.
- * @returns {string} - One of percent, size, rate or temperature.
- */
-export function sensorFamily(kind) {
-    return FAMILIES[kindType(kind)] ?? 'size';
-}
-
-/**
- * Tells whether a resource is read from the GPUs: VRAM, GPU load or GPU temperature.
- *
- * @param {string} kind - The resource, such as gpu:nvidia-0 or gpu-temp:nvidia-0.
- * @returns {boolean} - True for GPU resources.
- */
-export function isGpuKind(kind) {
-    return ['gpu', 'gpu-load', 'gpu-temp'].includes(kindType(kind));
 }
 
 /**
@@ -322,6 +302,26 @@ export function sensorName(kind, names) {
 }
 
 /**
+ * Returns what a resource measures after its type: the interface, disk, mount point or GPU identifier.
+ *
+ * @param {string} kind - The resource, such as net-down:enp7s0 or disk:/home.
+ * @returns {string} - The target, such as enp7s0 or /home.
+ */
+export function kindTarget(kind) {
+    return kind.slice(kind.indexOf(':') + 1);
+}
+
+/**
+ * Tells whether a resource is read from the GPUs: VRAM, GPU load or GPU temperature.
+ *
+ * @param {string} kind - The resource, such as gpu:nvidia-0 or gpu-temp:nvidia-0.
+ * @returns {boolean} - True for GPU resources.
+ */
+export function isGpuKind(kind) {
+    return ['gpu', 'gpu-load', 'gpu-temp'].includes(kindType(kind));
+}
+
+/**
  * Describes each mounted filesystem by the partitions it is stored on, looking through LUKS and LVM volumes.
  *
  * @returns {Map<string, string>} - Partition names keyed by disk:MOUNT kind, such as sda1 for disk:/home.
@@ -338,6 +338,16 @@ export function storageNames() {
 }
 
 /**
+ * Returns the family of a resource, which decides how it is read, shown and thresholded.
+ *
+ * @param {string} kind - The resource, such as cpu or disk:/home.
+ * @returns {string} - One of percent, size, rate or temperature.
+ */
+export function sensorFamily(kind) {
+    return FAMILIES[kindType(kind)] ?? 'size';
+}
+
+/**
  * Tells whether a resource is a network interface's download or upload rate.
  *
  * @param {string} kind - The resource, such as net-down:enp7s0.
@@ -345,16 +355,6 @@ export function storageNames() {
  */
 export function isNetKind(kind) {
     return kind.startsWith('net-');
-}
-
-/**
- * Returns what a resource measures after its type: the interface, disk, mount point or GPU identifier.
- *
- * @param {string} kind - The resource, such as net-down:enp7s0 or disk:/home.
- * @returns {string} - The target, such as enp7s0 or /home.
- */
-export function kindTarget(kind) {
-    return kind.slice(kind.indexOf(':') + 1);
 }
 
 function kindType(kind) {
@@ -371,10 +371,4 @@ function kindType(kind) {
  * @property {number} decimals - Decimal places shown for sizes, rates and temperatures, from 0 to 2.
  * @property {string} unit - How a rate sensor shows its rate: bits or bytes scaled automatically, or a fixed unit such as Mbps.
  * @property {string} label - A short name shown in square brackets before the value in the top bar, or empty for none.
- */
-
-/**
- * @typedef {Object} Usage
- * @property {number} used - Used bytes, a percentage over a total of 100, degrees Celsius, or a rate in the stored unit.
- * @property {number} total - Total bytes, 100 for percentages, the maximum rate, or 0 when there is no maximum.
  */

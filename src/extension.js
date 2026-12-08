@@ -4,7 +4,7 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
-import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
+import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
@@ -35,7 +35,7 @@ import {
     storageNames
 } from './sensors.js';
 
-const LEVELS = ['warning', 'critical'];
+const LEVEL_CLASSES = ['warning', 'critical'];
 const MAX_AVERAGE_SAMPLES = 10;
 const ALWAYS_READ = ['cpu', 'memory', 'swap'];
 
@@ -47,7 +47,6 @@ export default class ResourceMonitorExtension extends Extension {
 
     #settings = null;
     #indicator = null;
-
     /**
      * Creates the indicator and adds it to the top bar.
      */
@@ -110,6 +109,11 @@ class Indicator extends PanelMenu.Button {
     #cancellable = new Gio.Cancellable();
     #isReadingGpus = false;
     #lastGpuError = '';
+    /**
+     * Builds the top-bar button, its menu and the sensor sections, then starts polling.
+     *
+     * @param {Extension} extension - The extension that owns the indicator, used for metadata, settings and icons.
+     */
     constructor(extension) {
         super(0.5, extension.metadata.name);
         this.#extension = extension;
@@ -157,39 +161,6 @@ class Indicator extends PanelMenu.Button {
         }
     }
 
-    #buildSections() {
-        for (const {section} of this.#sensors) {
-            section.destroy();
-        }
-        this.#menuSection.removeAll();
-        for (const [key, name] of storageNames()) {
-            this.#names.set(key, name);
-        }
-        this.#sensors = loadSensors(this.#settings).map(sensor => {
-            const iconFile = this.#iconDir.get_child(`${sensorIcon(sensor.kind)}.svg`);
-            const section = new Section(iconFile);
-            const item = new SensorMenuItem(iconFile);
-            this.#box.add_child(section);
-            this.#menuSection.addMenuItem(item);
-            return {sensor, section, item};
-        });
-    }
-
-    #dropUnusedReadings() {
-        const kinds = new Set(this.#sensors.map(({sensor}) => sensor.kind));
-        for (const kind of this.#readings.keys()) {
-            if (!kinds.has(kind) && !ALWAYS_READ.includes(kind)) {
-                this.#readings.delete(kind);
-                this.#history.delete(kind);
-            }
-        }
-        for (const kind of this.#levels.keys()) {
-            if (!kinds.has(kind)) {
-                this.#levels.delete(kind);
-            }
-        }
-    }
-
     #restartTimer() {
         this.#stopTimer();
         const interval = this.#settings.get_uint('update-interval');
@@ -228,6 +199,39 @@ class Indicator extends PanelMenu.Button {
         this.#previousNet = net;
         this.#previousDisk = disk;
         this.#previousTime = now;
+    }
+
+    #buildSections() {
+        for (const {section} of this.#sensors) {
+            section.destroy();
+        }
+        this.#menuSection.removeAll();
+        for (const [key, name] of storageNames()) {
+            this.#names.set(key, name);
+        }
+        this.#sensors = loadSensors(this.#settings).map(sensor => {
+            const iconFile = this.#iconDir.get_child(`${sensorIcon(sensor.kind)}.svg`);
+            const section = new Section(iconFile);
+            const item = new SensorMenuItem(iconFile);
+            this.#box.add_child(section);
+            this.#menuSection.addMenuItem(item);
+            return {sensor, section, item};
+        });
+    }
+
+    #dropUnusedReadings() {
+        const kinds = new Set(this.#sensors.map(({sensor}) => sensor.kind));
+        for (const kind of this.#readings.keys()) {
+            if (!kinds.has(kind) && !ALWAYS_READ.includes(kind)) {
+                this.#readings.delete(kind);
+                this.#history.delete(kind);
+            }
+        }
+        for (const kind of this.#levels.keys()) {
+            if (!kinds.has(kind)) {
+                this.#levels.delete(kind);
+            }
+        }
     }
 
     #applySamples() {
@@ -365,7 +369,7 @@ class Indicator extends PanelMenu.Button {
 }
 
 /**
- * One icon and value pair in the top bar, coloured by its usage level.
+ * One icon and value pair in the top bar, colored by its usage level.
  */
 class Section extends St.BoxLayout {
 
@@ -374,6 +378,11 @@ class Section extends St.BoxLayout {
     }
 
     #label;
+    /**
+     * Creates the icon and the label.
+     *
+     * @param {Gio.File} iconFile - The symbolic icon file to show beside the value.
+     */
     constructor(iconFile) {
         super({style_class: 'resource-monitor-section'});
         this.add_child(new St.Icon({style_class: 'resource-monitor-icon', gicon: new Gio.FileIcon({file: iconFile})}));
@@ -382,7 +391,7 @@ class Section extends St.BoxLayout {
     }
 
     /**
-     * Shows a new value and switches the colour to match its usage level.
+     * Shows a new value and switches the color to match its usage level.
      *
      * @param {string} text - The value to show.
      * @param {string} level - One of normal, warning or critical.
@@ -394,7 +403,7 @@ class Section extends St.BoxLayout {
 }
 
 /**
- * A menu row with a sensor's icon, name and full reading, coloured by its usage level.
+ * A menu row with a sensor's icon, name and full reading, colored by its usage level.
  */
 class SensorMenuItem extends PopupMenu.PopupBaseMenuItem {
 
@@ -404,6 +413,11 @@ class SensorMenuItem extends PopupMenu.PopupBaseMenuItem {
 
     #name;
     #value;
+    /**
+     * Creates the icon, name and value labels.
+     *
+     * @param {Gio.File} iconFile - The symbolic icon file to show beside the name.
+     */
     constructor(iconFile) {
         super({reactive: false, style_class: 'resource-monitor-item'});
         this.add_child(new St.Icon({style_class: 'popup-menu-icon', gicon: new Gio.FileIcon({file: iconFile})}));
@@ -414,7 +428,7 @@ class SensorMenuItem extends PopupMenu.PopupBaseMenuItem {
     }
 
     /**
-     * Shows the sensor's name and reading and switches the colour to match its usage level.
+     * Shows the sensor's name and reading and switches the color to match its usage level.
      *
      * @param {string} name - The sensor's name.
      * @param {string} text - The reading to show.
@@ -429,7 +443,7 @@ class SensorMenuItem extends PopupMenu.PopupBaseMenuItem {
 }
 
 function setLevelClass(actor, level) {
-    for (const name of LEVELS) {
+    for (const name of LEVEL_CLASSES) {
         if (name === level) {
             actor.add_style_class_name(name);
         } else {
