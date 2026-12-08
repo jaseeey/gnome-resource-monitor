@@ -18,10 +18,24 @@ import {
 } from './sensors.js';
 
 const GIB = 1024 ** 3;
-const DROP_CSS = `
+const LICENSE_URL = 'https://www.gnu.org/licenses/old-licenses/gpl-2.0.html';
+const PREFS_CSS = `
     row.sensor-row:drop(active) { box-shadow: none; }
     row.sensor-row.drop-above { box-shadow: inset 0 2px var(--accent-bg-color); }
     row.sensor-row.drop-below { box-shadow: inset 0 -2px var(--accent-bg-color); }
+    .about-icon {
+        padding: 18px;
+        border-radius: 22px;
+        color: var(--accent-fg-color);
+        background: linear-gradient(to bottom, color-mix(in srgb, var(--accent-bg-color) 80%, white), var(--accent-bg-color));
+        box-shadow: 0 2px 6px alpha(black, 0.25);
+    }
+    .about-version {
+        padding: 3px 12px;
+        border-radius: 999px;
+        color: var(--accent-color);
+        background: color-mix(in srgb, var(--accent-bg-color) 15%, transparent);
+    }
 `;
 
 /**
@@ -30,7 +44,7 @@ const DROP_CSS = `
 export default class ResourceMonitorPreferences extends ExtensionPreferences {
 
     /**
-     * Fills the preferences window with the sensor list and general settings.
+     * Fills the preferences window with the sensor list, general settings and an About section.
      *
      * @param {Adw.PreferencesWindow} window - The window to fill.
      * @returns {Promise<void>} - Resolves once the page is added.
@@ -38,10 +52,22 @@ export default class ResourceMonitorPreferences extends ExtensionPreferences {
     async fillPreferencesWindow(window) {
         const settings = this.getSettings();
         const resources = await this.#readResources();
+        this.#addStyles(window);
         const page = new Adw.PreferencesPage();
         page.add(new SensorsEditor(settings, resources, window).group);
         page.add(this.#buildGeneralGroup(settings));
+        page.add(this.#buildAboutGroup());
         window.add(page);
+    }
+
+    #addStyles(window) {
+        const css = new Gtk.CssProvider();
+        css.load_from_string(PREFS_CSS);
+        Gtk.StyleContext.add_provider_for_display(window.get_display(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
+        window.connect('close-request', () => {
+            Gtk.StyleContext.remove_provider_for_display(window.get_display(), css);
+            return false;
+        });
     }
 
     async #readResources() {
@@ -63,6 +89,40 @@ export default class ResourceMonitorPreferences extends ExtensionPreferences {
         row.set({title: 'Update interval', subtitle: 'Seconds between updates'});
         settings.bind('update-interval', row, 'value', Gio.SettingsBindFlags.DEFAULT);
         group.add(row);
+        return group;
+    }
+
+    #buildAboutGroup() {
+        const group = new Adw.PreferencesGroup();
+        const card = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 12, margin_top: 12, margin_bottom: 12});
+        const icon = new Gtk.Image({
+            gicon: new Gio.FileIcon({file: this.dir.get_child('icons').get_child('processor-symbolic.svg')}),
+            pixel_size: 48,
+            halign: Gtk.Align.CENTER,
+            css_classes: ['about-icon']
+        });
+        const name = new Gtk.Label({label: this.metadata.name, css_classes: ['title-1']});
+        const version = new Gtk.Label({
+            label: this.metadata['version-name'] ?? `Version ${this.metadata.version}`,
+            halign: Gtk.Align.CENTER,
+            css_classes: ['about-version']
+        });
+        const description = new Gtk.Label({
+            label: this.metadata.description,
+            wrap: true,
+            justify: Gtk.Justification.CENTER,
+            max_width_chars: 48,
+            css_classes: ['dim-label']
+        });
+        const license = new Gtk.Label({
+            label: `Released under the <a href="${LICENSE_URL}">GNU GPL v2.0 or later</a>`,
+            use_markup: true,
+            css_classes: ['caption']
+        });
+        for (const child of [icon, name, version, description, license]) {
+            card.append(child);
+        }
+        group.add(card);
         return group;
     }
 }
@@ -91,12 +151,8 @@ class SensorsEditor {
         this.#group.set_header_suffix(this.#buildAddButton(window));
         this.#reload();
         const changedId = settings.connect('changed::sensor-config', () => this.#onSensorsChanged());
-        const css = new Gtk.CssProvider();
-        css.load_from_string(DROP_CSS);
-        Gtk.StyleContext.add_provider_for_display(window.get_display(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
         window.connect('close-request', () => {
             settings.disconnect(changedId);
-            Gtk.StyleContext.remove_provider_for_display(window.get_display(), css);
             return false;
         });
     }
