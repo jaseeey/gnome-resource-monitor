@@ -6,6 +6,7 @@ import Gtk from 'gi://Gtk';
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 import {
     GB,
+    GIB,
     listDisks,
     listMounts,
     listNetworkInterfaces,
@@ -22,6 +23,7 @@ import {
     displayModeOf,
     hasDecimals,
     hasDisplayModes,
+    isBinarySize,
     loadSensors,
     MAX_DECIMALS,
     RATE_UNITS,
@@ -33,7 +35,7 @@ import {
 } from './sensors.js';
 
 const PANEL_BOXES = [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']];
-const DECIMALS_SUBTITLES = {size: 'For GB values', rate: 'For rates', temperature: 'For temperatures'};
+const DECIMALS_SUBTITLES = {size: 'For sizes', rate: 'For rates', temperature: 'For temperatures'};
 const LICENSE_URL = 'https://www.gnu.org/licenses/old-licenses/gpl-2.0.html';
 const PREFS_CSS = `
     row.sensor-row:drop(active) { box-shadow: none; }
@@ -178,7 +180,7 @@ export default class ResourceMonitorPreferences extends ExtensionPreferences {
 
 /**
  * Edits the list of sensors: adding and removing them, their display mode, and their warning and critical thresholds,
- * which can be set as a percentage or in the resource's unit (GB, or Mbps of the link speed) with the two kept in step.
+ * which can be set as a percentage or in the resource's unit (GB or GiB, or Mbps of the link speed) with the two kept in step.
  */
 class SensorsEditor {
 
@@ -467,15 +469,16 @@ class SensorsEditor {
         if (family === 'rate') return this.#rateViews(sensor, total);
         if (family === 'temperature') return [{unit: '°C', upper: 150, step: 1, digits: 1, toView: same, toStored: same}];
         const percent = {unit: '%', upper: 100, step: 1, digits: 1, toView: same, toStored: same};
-        const gb = {
-            unit: 'GB',
-            upper: total / GB,
+        const [unit, bytes] = isBinarySize(sensor.kind) ? ['GiB', GIB] : ['GB', GB];
+        const size = {
+            unit,
+            upper: total / bytes,
             step: 0.1,
             digits: 2,
-            toView: value => value / 100 * total / GB,
-            toStored: value => value * GB / total * 100
+            toView: value => value / 100 * total / bytes,
+            toStored: value => value * bytes / total * 100
         };
-        return family === 'size' && total > 0 ? [percent, gb] : [percent];
+        return family === 'size' && total > 0 ? [percent, size] : [percent];
     }
 
     #rateViews(sensor, total) {

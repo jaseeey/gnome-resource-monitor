@@ -6,7 +6,9 @@ Gio._promisify(Gio.Subprocess.prototype, 'communicate_utf8_async');
 const decoder = new TextDecoder();
 const MIB = 1024 * 1024;
 export const GB = 1e9;
-const TB = 1e12;
+export const GIB = 2 ** 30;
+const DECIMAL_SIZES = {base: GB, step: 1000, units: ['GB', 'TB']};
+const BINARY_SIZES = {base: GIB, step: 1024, units: ['GiB', 'TiB']};
 const SECTOR_BYTES = 512;
 const NVIDIA_VENDOR_ID = '0x10de';
 const CPU_SENSOR_DRIVERS = ['coretemp', 'k10temp', 'zenpower', 'cpu_thermal'];
@@ -485,18 +487,21 @@ export function readDiskUsage(mount) {
 
 /**
  * Formats a usage reading for the top bar as a percentage, the used size, used and total size, or the percentage with
- * used and total size, such as 95% (31.2/32GB). Sizes are in decimal GB (10^9 bytes), as GNOME System Monitor and Files
- * report them, and in TB from 1000GB, such as 44% (1.7/3.9TB) or 80% (806GB/1TB).
+ * used and total size, such as 95% (31.2/32GB). Sizes are in decimal GB and TB (10^9 and 10^12 bytes), as drives are
+ * sold and Files reports them, or in binary GiB and TiB (2^30 and 2^40 bytes), as memory is sized and GNOME System
+ * Monitor reports it. The larger unit takes over once the rounded value reaches 1000GB or 1024GiB.
  *
  * @param {Usage} usage - Used and total bytes.
  * @param {string} mode - One of percent, value, size or both.
  * @param {number} [decimals] - Decimal places for the sizes; trailing zeros are dropped.
+ * @param {boolean} [isBinary] - Whether to use GiB and TiB rather than GB and TB.
  * @returns {string} - The label text.
  */
-export function formatUsage(usage, mode, decimals = 1) {
+export function formatUsage(usage, mode, decimals = 1, isBinary = false) {
+    const sizes = isBinary ? BINARY_SIZES : DECIMAL_SIZES;
     const percent = `${Math.round(ratio(usage) * 100)}%`;
-    const [used, usedUnit] = scaleSize(usage.used, decimals);
-    const [total, totalUnit] = scaleSize(usage.total, decimals);
+    const [used, usedUnit] = scaleSize(usage.used, decimals, sizes);
+    const [total, totalUnit] = scaleSize(usage.total, decimals, sizes);
     const size = usedUnit === totalUnit ? `${used}/${total}${totalUnit}` : `${used}${usedUnit}/${total}${totalUnit}`;
     if (mode === 'value') return `${used}${usedUnit}`;
     if (mode === 'size') return size;
@@ -505,9 +510,9 @@ export function formatUsage(usage, mode, decimals = 1) {
 }
 
 // Rounding decides the unit, so 999.96GB shows as 1TB rather than 1000GB.
-function scaleSize(bytes, decimals) {
-    const gigabytes = Number((bytes / GB).toFixed(decimals));
-    return gigabytes < 1000 ? [gigabytes, 'GB'] : [Number((bytes / TB).toFixed(decimals)), 'TB'];
+function scaleSize(bytes, decimals, {base, step, units}) {
+    const value = Number((bytes / base).toFixed(decimals));
+    return value < step ? [value, units[0]] : [Number((bytes / base / step).toFixed(decimals)), units[1]];
 }
 
 /**

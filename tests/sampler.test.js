@@ -7,6 +7,7 @@ import {
     formatTemperature,
     formatUsage,
     GB,
+    GIB,
     listDisks,
     listNetworkInterfaces,
     netRates,
@@ -34,6 +35,7 @@ import {
     formatTopBar,
     hasDecimals,
     hasDisplayModes,
+    isBinarySize,
     isGpuKind,
     isNetKind,
     kindTarget,
@@ -46,7 +48,6 @@ import {
     thresholdUnit
 } from '../src/sensors.js';
 
-const GIB = 1024 ** 3;
 const netDevSample = 'Inter-|   Receive |  Transmit\n face |bytes packets|bytes\n'
     + '    lo: 100 1 0 0 0 0 0 0 100 1 0 0 0 0 0 0\n'
     + 'enp7s0: 5000 4 0 0 0 0 0 3 1000 1 0 0 0 0 0 0\n';
@@ -286,6 +287,14 @@ describe('formatUsage', () => {
     check('shows percent with value and maximum', formatUsage({used: GB, total: 4 * GB}, 'both'), '25% (1/4GB)');
 
     check('keeps one decimal by default', formatUsage({used: 31.24 * GB, total: 32 * GB}, 'both'), '98% (31.2/32GB)');
+
+    check('uses binary GiB when asked', formatUsage({used: 30994 * 2 ** 20, total: 32607 * 2 ** 20}, 'both', 1, true),
+        '95% (30.3/31.8GiB)');
+
+    check('shows TiB from 1024GiB', [
+        formatUsage({used: 1023.94 * GIB, total: 2048 * GIB}, 'size', 1, true),
+        formatUsage({used: 1023.96 * GIB, total: 2048 * GIB}, 'size', 1, true)
+    ], ['1023.9GiB/2TiB', '1/2TiB']);
 });
 
 describe('formatRate', () => {
@@ -494,7 +503,19 @@ describe('sensorLevel', () => {
         sensorLevel({kind: 'net-up:eth', warning: 100, critical: 200}, {used: 150, total: 1000}), 'warning');
 });
 
+describe('isBinarySize', () => {
+
+    check('uses binary units for memory and decimal units for disks',
+        ['memory', 'swap', 'gpu:nvidia-0', 'disk:/'].map(isBinarySize), [true, true, true, false]);
+});
+
 describe('formatSensor', () => {
+
+    check('shows VRAM in GiB', formatSensor({kind: 'gpu:nvidia-0', display: 'both', decimals: 1, unit: 'bits', label: ''},
+        {used: 30994 * 2 ** 20, total: 32607 * 2 ** 20}), '95% (30.3/31.8GiB)');
+
+    check('shows disks in GB', formatSensor({kind: 'disk:/', display: 'size', decimals: 1, unit: 'bits', label: ''},
+        {used: 806e9, total: 1e12}), '806GB/1TB');
 
     check('formats network rates',
         formatSensor({kind: 'net-down:eth', display: 'size', decimals: 0, unit: 'bits', label: ''},
@@ -527,9 +548,11 @@ describe('formatTopBar', () => {
 
 describe('displayModeLabel', () => {
 
-    check('uses GB for memory',
+    check('uses GiB for memory',
         ['percent', 'value', 'size', 'both'].map(mode => displayModeLabel('memory', mode)),
-        ['Percentage: 98%', 'Value: 31.2GB', 'Value/max: 31.2/32GB', 'Both: 98% (31.2/32GB)']);
+        ['Percentage: 98%', 'Value: 31.2GiB', 'Value/max: 31.2/32GiB', 'Both: 98% (31.2/32GiB)']);
+
+    check('uses GB and TB for disks', displayModeLabel('disk:/', 'both'), 'Both: 41% (412GB/1TB)');
 
     check('uses Mbps for network',
         ['percent', 'value', 'size', 'both'].map(mode => displayModeLabel('net-down:eth', mode)),
@@ -540,9 +563,9 @@ describe('displayModeLabel', () => {
 
     check('follows the chosen rate unit', displayModeLabel('net-down:eth', 'value', 1, 'bytes'), 'Value: 15.4MB/s');
 
-    check('uses the given decimals', displayModeLabel('memory', 'value', 2), 'Value: 31.2GB');
+    check('uses the given decimals', displayModeLabel('memory', 'value', 2), 'Value: 31.2GiB');
 
-    check('rounds to whole GB', displayModeLabel('memory', 'value', 0), 'Value: 31GB');
+    check('rounds to whole GiB', displayModeLabel('memory', 'value', 0), 'Value: 31GiB');
 });
 
 describe('thresholdUnit', () => {

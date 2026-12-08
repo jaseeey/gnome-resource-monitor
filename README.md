@@ -2,7 +2,7 @@
 
 A GNOME Shell extension that shows CPU, RAM, swap, GPU, disk and network usage and temperatures in the top bar, one icon
 and value per resource. Each GPU, disk and network interface can have its own entries. A value turns orange at the warning threshold and red
-at the critical threshold. Clicking the indicator lists every sensor with its full reading, such as `95% (31.2/32GB)`.
+at the critical threshold. Clicking the indicator lists every sensor with its full reading, such as `95% (31.2/32GiB)`.
 
 ## Requirements
 
@@ -38,14 +38,14 @@ Open the preferences from the extension's menu or the Extensions app.
   * Network: the downstream and upstream rates of each physical network interface
 * **Label**: per sensor, an optional short name shown in square brackets before the value in the top bar, such as
   `[Work] 54%`, to tell similar sensors apart
-* **Show**: per sensor, a percentage (`95%`), the value (`31.2GB`), value/max (`31.2/32GB`), or both
-  (`95% (31.2/32GB)`). CPU usage and GPU load are always percentages, and temperatures and disk rates always values.
+* **Show**: per sensor, a percentage (`95%`), the value (`31.2GiB`), value/max (`31.2/32GiB`), or both
+  (`95% (31.2/32GiB)`). CPU usage and GPU load are always percentages, and temperatures and disk rates always values.
 * **Units**: per rate sensor, automatic bits (`Kbps`, `Mbps` or `Gbps`, whichever fits the value) or automatic bytes
   (`KB/s`, `MB/s` or `GB/s`), or one fixed unit such as `Mbps` (`123/1000Mbps`); network sensors default to automatic
   bits and disk rates to automatic bytes. Thresholds are set in the fixed unit, or in Mbps or MB/s when automatic.
-* **Decimal places**: per sensor, 0 to 2 (1 for GB values and 0 otherwise by default); percentages are whole numbers
+* **Decimal places**: per sensor, 0 to 2 (1 for sizes and 0 otherwise by default); percentages are whole numbers
 * **Warning / Critical**: per sensor, where it turns orange and red: 75% and 90% by default, or 80°C and 95°C for
-  temperatures. Enter either the percentage or the GB value; the other follows it, and warning stays at or below
+  temperatures. Enter either the percentage or the size; the other follows it, and warning stays at or below
   critical.
 * **Rate thresholds** follow the sensor's units. Network thresholds are pinned to a percentage of the interface's link
   speed. Wi-Fi does not report a link speed, so Wi-Fi sensors show only the rate (`123Mbps`) and take thresholds in the
@@ -57,7 +57,9 @@ Open the preferences from the extension's menu or the Extensions app.
 * **Top-bar area** and **Position in top bar**: the left, centre or right of the top bar, and the order among the
   other icons there
 
-Sizes are in decimal GB (10^9 bytes), as GNOME System Monitor and Files report them, and switch to TB from 1000GB.
+RAM, swap and VRAM are in binary GiB (2^30 bytes), as memory is sized and GNOME System Monitor reports it, so a 32GB card
+shows as 32GiB. Disks are in decimal GB (10^9 bytes), as drives are sold and Files reports them. Sizes switch to TiB from
+1024GiB and to TB from 1000GB.
 
 ## Development
 

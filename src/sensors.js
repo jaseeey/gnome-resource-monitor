@@ -4,6 +4,7 @@ import {
     formatRate,
     formatTemperature,
     formatUsage,
+    GIB,
     listMounts,
     partitionsOfDevice,
     ratio,
@@ -61,7 +62,8 @@ const LABELS = {
     'net-down': 'Downstream',
     'net-up': 'Upstream'
 };
-const EXAMPLE_USAGE = {used: 31.2e9, total: 32e9};
+const EXAMPLE_MEMORY = {used: 31.2 * GIB, total: 32 * GIB};
+const EXAMPLE_DISK = {used: 412e9, total: 1e12};
 const EXAMPLE_RATE = {used: 123, total: 1000};
 const EXAMPLE_DISK_RATE = {used: 123, total: 0};
 const EXAMPLE_TEMPERATURE = {used: 62, total: 0};
@@ -199,7 +201,7 @@ function exampleReading(kind) {
     const family = sensorFamily(kind);
     if (family === 'temperature') return EXAMPLE_TEMPERATURE;
     if (family === 'rate') return isNetKind(kind) ? EXAMPLE_RATE : EXAMPLE_DISK_RATE;
-    return EXAMPLE_USAGE;
+    return isBinarySize(kind) ? EXAMPLE_MEMORY : EXAMPLE_DISK;
 }
 
 /**
@@ -217,7 +219,7 @@ export function formatSensor(sensor, reading) {
         const bits = isNetKind(kind) ? NET_BITS_PER_UNIT : DISK_BITS_PER_UNIT;
         return formatRate({used: reading.used * bits, total: reading.total * bits}, sensor.display, decimals, sensor.unit);
     }
-    return formatUsage(reading, displayModeOf(sensor), decimals);
+    return formatUsage(reading, displayModeOf(sensor), decimals, isBinarySize(kind));
 }
 
 /**
@@ -240,6 +242,16 @@ export function displayModeOf(sensor) {
  */
 export function hasDisplayModes(kind) {
     return sensorFamily(kind) === 'size' || isNetKind(kind);
+}
+
+/**
+ * Tells whether a size resource is measured in binary GiB, as memory is, rather than decimal GB, as drives are.
+ *
+ * @param {string} kind - The resource, such as memory, gpu:nvidia-0 or disk:/.
+ * @returns {boolean} - True for RAM, swap and VRAM.
+ */
+export function isBinarySize(kind) {
+    return kindType(kind) !== 'disk';
 }
 
 function defaultDecimals(kind) {
