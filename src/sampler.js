@@ -284,16 +284,18 @@ function toMbps(bytes, seconds) {
 }
 
 /**
- * Formats a usage reading for the top bar as a percentage, used and total size, or both, such as 95% (31.2/32GB).
+ * Formats a usage reading for the top bar as a percentage, the used size, used and total size, or the percentage with
+ * used and total size, such as 95% (31.2/32GB).
  * Sizes are counted in units of 1024^3 bytes, the way most system monitors report GB.
  *
  * @param {Usage} usage - Used and total bytes.
- * @param {string} mode - One of percent, size or both.
+ * @param {string} mode - One of percent, value, size or both.
  * @returns {string} - The label text.
  */
 export function formatUsage(usage, mode) {
     const percent = `${Math.round(ratio(usage) * 100)}%`;
     const size = `${toGB(usage.used)}/${toGB(usage.total)}GB`;
+    if (mode === 'value') return `${toGB(usage.used)}GB`;
     if (mode === 'size') return size;
     if (mode === 'both') return `${percent} (${size})`;
     return percent;
@@ -308,11 +310,11 @@ function toGB(bytes) {
  * rate, such as 123Mbps.
  *
  * @param {Usage} rate - The current rate and link speed in Mbps, with a link speed of 0 when it is unknown.
- * @param {string} mode - One of percent, size or both.
+ * @param {string} mode - One of percent, value, size or both.
  * @returns {string} - The label text.
  */
 export function formatRate(rate, mode) {
-    if (rate.total <= 0) return `${toRateText(rate.used)}Mbps`;
+    if (rate.total <= 0 || mode === 'value') return `${toRateText(rate.used)}Mbps`;
     const percent = `${Math.round(ratio(rate) * 100)}%`;
     const size = `${toRateText(rate.used)}/${rate.total}Mbps`;
     if (mode === 'size') return size;

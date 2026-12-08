@@ -30,8 +30,8 @@ Open the preferences from the extension's menu or the Extensions app.
 * **Sensors**: add CPU, RAM, swap, any detected GPU, or the download or upload rate of any physical network interface
   with the **+** button; they appear in the top bar in list order.
   The same resource can be added more than once.
-* **Show**: per sensor, a percentage (`95%`), used/total (`31.2/32GB`), or both (`95% (31.2/32GB)`); CPU is always a
-  percentage
+* **Show**: per sensor, a percentage (`95%`), the value (`31.2GB`), value/max (`31.2/32GB`), or both
+  (`95% (31.2/32GB)`); CPU is always a percentage
 * **Warning / Critical**: per sensor, where it turns orange and red, 75% and 90% by default. Enter either the percentage
   or the GB value; the other follows it, and warning stays at or below critical.
 * **Network thresholds** are set in Mbps, independently for download and upload, and pinned to a percentage of the

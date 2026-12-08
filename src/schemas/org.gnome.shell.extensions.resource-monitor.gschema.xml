@@ -6,7 +6,7 @@
             <summary>Sensors shown in the top bar, in order</summary>
             <description>
                 Each entry is the resource (cpu, memory, swap, gpu:ID, net-down:INTERFACE or net-up:INTERFACE), the display
-                mode (percent, size or both), and the warning and critical thresholds: usage percentages, or Mbps for
+                mode (percent, value, size or both), and the warning and critical thresholds: usage percentages, or Mbps for
                 network sensors.
             </description>
         </key>

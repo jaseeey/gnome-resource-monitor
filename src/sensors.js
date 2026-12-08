@@ -3,6 +3,7 @@ import { formatRate, formatUsage, ratio, usageLevel, valueLevel } from './sample
 
 export const DISPLAY_MODES = [
     ['percent', 'Percentage'],
+    ['value', 'Value (31.2GB)'],
     ['size', 'Value/max (31.2/32GB)'],
     ['both', 'Percentage (value/max)']
 ];
@@ -83,7 +84,7 @@ export function sensorLevel(sensor, reading) {
  * Returns the display mode a sensor can actually use; CPU has no size, so it is always a percentage.
  *
  * @param {Sensor} sensor - The sensor.
- * @returns {string} - One of percent, size or both.
+ * @returns {string} - One of percent, value, size or both.
  */
 export function displayModeOf(sensor) {
     return hasSize(sensor.kind) ? sensor.display : 'percent';
@@ -155,7 +156,7 @@ export function netInterface(kind) {
 /**
  * @typedef {Object} Sensor
  * @property {string} kind - The resource: cpu, memory, swap, gpu:ID, net-down:INTERFACE or net-up:INTERFACE.
- * @property {string} display - One of percent, size or both.
+ * @property {string} display - One of percent, value, size or both.
  * @property {number} warning - Where the sensor turns orange: a usage percentage, or Mbps for network sensors.
  * @property {number} critical - Where the sensor turns red: a usage percentage, or Mbps for network sensors.
  */

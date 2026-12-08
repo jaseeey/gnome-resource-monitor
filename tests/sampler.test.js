@@ -60,6 +60,8 @@ check('parseNvidiaCsv reads several GPUs and commas in names',
 ]);
 check('parseNvidiaCsv skips unsupported rows', parseNvidiaCsv('0, GPU, [N/A], [N/A]\n'), []);
 check('formatUsage percent', formatUsage({used: GIB, total: 4 * GIB}, 'percent'), '25%');
+check('formatUsage value', formatUsage({used: 1.5 * GIB, total: 4 * GIB}, 'value'), '1.5GB');
+check('formatRate value', formatRate({used: 123.4, total: 1000}, 'value'), '123Mbps');
 check('formatUsage size', formatUsage({used: 1.5 * GIB, total: 4 * GIB}, 'size'), '1.5/4GB');
 check('formatUsage both', formatUsage({used: GIB, total: 4 * GIB}, 'both'), '25% (1/4GB)');
 check('formatUsage keeps one decimal', formatUsage({used: 31.24 * GIB, total: 32 * GIB}, 'both'), '98% (31.2/32GB)');
