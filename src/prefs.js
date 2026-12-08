@@ -1,4 +1,5 @@
 import Adw from 'gi://Adw';
+import Gdk from 'gi://Gdk';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
@@ -17,6 +18,11 @@ import {
 } from './sensors.js';
 
 const GIB = 1024 ** 3;
+const DROP_CSS = `
+    row.sensor-row:drop(active) { box-shadow: none; }
+    row.sensor-row.drop-above { box-shadow: inset 0 2px var(--accent-bg-color); }
+    row.sensor-row.drop-below { box-shadow: inset 0 -2px var(--accent-bg-color); }
+`;
 
 /**
  * Preferences window for adding sensors, choosing how each is shown and setting its thresholds.
@@ -79,14 +85,18 @@ class SensorsEditor {
         this.#resources = resources;
         this.#group = new Adw.PreferencesGroup({
             title: 'Sensors',
-            description: 'Shown in the top bar in this order. Each turns orange at its warning level and red at its '
-                + 'critical level.'
+            description: 'Shown in the top bar in this order; drag the handles to reorder. Each turns orange at its '
+                + 'warning level and red at its critical level.'
         });
         this.#group.set_header_suffix(this.#buildAddButton(window));
         this.#reload();
         const changedId = settings.connect('changed::sensors', () => this.#onSensorsChanged());
+        const css = new Gtk.CssProvider();
+        css.load_from_string(DROP_CSS);
+        Gtk.StyleContext.add_provider_for_display(window.get_display(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
         window.connect('close-request', () => {
             settings.disconnect(changedId);
+            Gtk.StyleContext.remove_provider_for_display(window.get_display(), css);
             return false;
         });
     }
@@ -143,7 +153,12 @@ class SensorsEditor {
     #buildRow(sensor) {
         const resource = this.#resources.get(sensor.kind);
         const total = resource?.total ?? 0;
-        const row = new Adw.ExpanderRow({title: resource?.name ?? `${sensorName(sensor.kind, new Map())} · not detected`});
+        const row = new Adw.ExpanderRow({
+            title: resource?.name ?? `${sensorName(sensor.kind, new Map())} · not detected`,
+            css_classes: ['sensor-row']
+        });
+        row.add_prefix(this.#buildDragHandle(row));
+        row.add_controller(this.#buildDropTarget(row));
         row.add_suffix(this.#buildRemoveButton(sensor));
         if (hasSize(sensor.kind)) {
             row.add_row(this.#buildDisplayRow(sensor, row));
@@ -152,6 +167,75 @@ class SensorsEditor {
         row.add_row(this.#buildThresholdRow(sensor, 'critical', 'Critical (red)', total, row));
         this.#updateSummary(sensor, row);
         return row;
+    }
+
+    #buildDragHandle(row) {
+        const handle = new Gtk.Image({icon_name: 'list-drag-handle-symbolic', css_classes: ['dim-label']});
+        handle.set_cursor(Gdk.Cursor.new_from_name('grab', null));
+        const source = new Gtk.DragSource({actions: Gdk.DragAction.MOVE});
+        source.connect('prepare', () => Gdk.ContentProvider.new_for_value(row));
+        source.connect('drag-begin', (_source, drag) => {
+            Gtk.DragIcon.get_for_drag(drag).child = new Adw.ActionRow({
+                title: row.title,
+                subtitle: row.subtitle,
+                width_request: row.get_width(),
+                css_classes: ['card']
+            });
+        });
+        handle.add_controller(source);
+        return handle;
+    }
+
+    #buildDropTarget(row) {
+        const target = Gtk.DropTarget.new(Adw.ExpanderRow.$gtype, Gdk.DragAction.MOVE);
+        target.preload = true;
+        target.connect('motion', (_target, _x, y) => {
+            const gap = this.#dropGap(row, y);
+            this.#showDropGap(target.value && this.#dropIndex(target.value, gap) >= 0 ? gap : -1);
+            return Gdk.DragAction.MOVE;
+        });
+        target.connect('leave', () => this.#showDropGap(-1));
+        target.connect('drop', (_target, dragged, _x, y) => {
+            this.#showDropGap(-1);
+            return this.#moveRow(dragged, this.#dropIndex(dragged, this.#dropGap(row, y)));
+        });
+        return target;
+    }
+
+    #dropGap(row, y) {
+        return this.#rows.indexOf(row) + (y > row.get_height() / 2 ? 1 : 0);
+    }
+
+    #showDropGap(gap) {
+        for (const row of this.#rows) {
+            row.remove_css_class('drop-above');
+            row.remove_css_class('drop-below');
+        }
+        // Each gap has one line: on top of the row after it, or under the last row for the end of the list.
+        if (gap >= 0 && gap < this.#rows.length) {
+            this.#rows[gap].add_css_class('drop-above');
+        } else if (gap === this.#rows.length) {
+            this.#rows.at(-1).add_css_class('drop-below');
+        }
+    }
+
+    #dropIndex(dragged, gap) {
+        const from = this.#rows.indexOf(dragged);
+        const to = from < gap ? gap - 1 : gap;
+        return from < 0 || from === to ? -1 : to;
+    }
+
+    #moveRow(dragged, to) {
+        if (to < 0) return false;
+        const [sensor] = this.#sensors.splice(this.#rows.indexOf(dragged), 1);
+        this.#sensors.splice(to, 0, sensor);
+        this.#save();
+        // Rebuild after the drop finishes, since the dragged row is still in use during the signal.
+        GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this.#reload();
+            return GLib.SOURCE_REMOVE;
+        });
+        return true;
     }
 
     #buildRemoveButton(sensor) {
