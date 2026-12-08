@@ -15,6 +15,7 @@ import {
     parseMounts,
     parseNetDev,
     parseNvidiaCsv,
+    partitionsOfDevice,
     ratio,
     readAmdGpus,
     readCpuTemperature,
@@ -29,6 +30,7 @@ import {
     displayModeLabel,
     displayModeOf,
     formatSensor,
+    formatTopBar,
     hasDecimals,
     hasDisplayModes,
     isGpuKind,
@@ -160,12 +162,12 @@ check('valueLevel compares in the same unit',
     [valueLevel(500, 750, 900), valueLevel(800, 750, 900), valueLevel(950, 750, 900)],
     ['normal', 'warning', 'critical']);
 check('createSensor scales network thresholds to the link speed', createSensor('net-down:eth', 2500),
-    {kind: 'net-down:eth', display: 'percent', warning: 1875, critical: 2250, decimals: 0, unit: 'bits'});
+    {kind: 'net-down:eth', display: 'percent', warning: 1875, critical: 2250, decimals: 0, unit: 'bits', label: ''});
 check('createSensor assumes 1000 Mbps without a link speed',
     [createSensor('net-up:wlan', 0).warning, createSensor('memory').critical],
     [750, 90]);
 check('createSensor shows disk rates in bytes', createSensor('disk-write:sda'),
-    {kind: 'disk-write:sda', display: 'percent', warning: 750, critical: 900, decimals: 0, unit: 'bytes'});
+    {kind: 'disk-write:sda', display: 'percent', warning: 750, critical: 900, decimals: 0, unit: 'bytes', label: ''});
 check('createSensor uses degree thresholds for temperatures',
     [createSensor('cpu-temp').warning, createSensor('gpu-temp:nvidia-0').critical], [80, 95]);
 const memorySensor = {kind: 'memory', warning: 75, critical: 90};
@@ -187,10 +189,10 @@ check('sensorLevel uses Mbps for network sensors',
     sensorLevel({kind: 'net-up:eth', warning: 100, critical: 200}, {used: 150, total: 1000}),
     'warning');
 check('formatSensor formats network rates',
-    formatSensor({kind: 'net-down:eth', display: 'size', decimals: 0, unit: 'bits'}, {used: 40, total: 1000}),
+    formatSensor({kind: 'net-down:eth', display: 'size', decimals: 0, unit: 'bits', label: ''}, {used: 40, total: 1000}),
     '40Mbps/1Gbps');
 check('formatSensor shows network rates in bytes',
-    formatSensor({kind: 'net-down:eth', display: 'value', decimals: 0, unit: 'bytes'}, {used: 800, total: 1000}),
+    formatSensor({kind: 'net-down:eth', display: 'value', decimals: 0, unit: 'bytes', label: ''}, {used: 800, total: 1000}),
     '100MB/s');
 check('formatSensor converts disk rates from MB/s',
     ['bytes', 'bits'].map(unit => formatSensor({kind: 'disk-read:sda', display: 'both', decimals: 0, unit},
@@ -200,6 +202,10 @@ check('formatSensor formats temperatures and GPU load', [
     formatSensor({kind: 'cpu-temp', display: 'both', decimals: 1}, {used: 62.44, total: 0}),
     formatSensor({kind: 'gpu-load:nvidia-0', display: 'both', decimals: 0}, {used: 42, total: 100})
 ], ['62.4°C', '42%']);
+check('formatTopBar puts the label in square brackets', [
+    formatTopBar({kind: 'disk:/home', display: 'percent', decimals: 1, label: 'Work'}, {used: 54, total: 100}),
+    formatTopBar({kind: 'disk:/home', display: 'percent', decimals: 1, label: ''}, {used: 54, total: 100})
+], ['[Work] 54%', '54%']);
 check('network kind helpers',
     [isNetKind('net-up:eth'), kindTarget('net-up:eth'), sensorName('net-down:eth', new Map())],
     [true, 'eth', 'Downstream (eth)']);
@@ -249,6 +255,22 @@ writeHwmon('hwmon1/temp2_input', '51500\n');
 writeHwmon('hwmon1/temp2_label', 'Tdie\n');
 check('readCpuTemperature prefers Tdie over the offset Tctl', readCpuTemperature(hwmon), 51.5);
 check('readCpuTemperature is null without a CPU sensor', readCpuTemperature('/nonexistent'), null);
+const sys = GLib.dir_make_tmp('block-XXXXXX');
+const makeDir = path => GLib.mkdir_with_parents(`${sys}/${path}`, 0o755);
+for (const path of ['class/sda1', 'class/nvme0n1', 'class/dm-0/slaves/sda1', 'class/dm-1/slaves/dm-0', 'class/dm-1/slaves/nvme0n1', 'dev']) {
+    makeDir(path);
+}
+Gio.File.new_for_path(`${sys}/dev/luks`).make_symbolic_link('../dm-0', null);
+check('partitionsOfDevice keeps a partition', partitionsOfDevice('/dev/sda1', `${sys}/class`), ['sda1']);
+check('partitionsOfDevice follows a device-mapper link through its layers',
+    partitionsOfDevice(`${sys}/dev/luks`, `${sys}/class`), ['sda1']);
+check('partitionsOfDevice collects every device under a spanning volume', partitionsOfDevice('/dev/dm-1', `${sys}/class`),
+    ['sda1', 'nvme0n1']);
+check('partitionsOfDevice is empty for an unknown device', partitionsOfDevice('/dev/nope', `${sys}/class`), []);
+check('sensorName names the partition under a mount', [
+    sensorName('disk:/data', new Map([['disk:/data', 'sda1 and nvme0n1']])),
+    sensorName('disk-read:sda', new Map())
+], ['Disk (/data on sda1 and nvme0n1)', 'Disk read (sda)']);
 const liveTemperature = readCpuTemperature();
 check('readCpuTemperature reads a live value or nothing', liveTemperature === null || liveTemperature > 0, true);
 check('sensorName names upstream', sensorName('net-up:eth', new Map()), 'Upstream (eth)');
@@ -265,11 +287,11 @@ check('displayModeLabel uses Mbps for network',
 check('displayModeLabel follows a fixed rate unit', displayModeLabel('net-down:eth', 'both', 0, 'Mbps'),
     'Both: 12% (123/1000Mbps)');
 check('thresholdUnit converts from the stored unit', [
-    thresholdUnit({kind: 'net-down:eth', unit: 'bits'}),
-    thresholdUnit({kind: 'net-down:eth', unit: 'bytes'}),
+    thresholdUnit({kind: 'net-down:eth', unit: 'bits', label: ''}),
+    thresholdUnit({kind: 'net-down:eth', unit: 'bytes', label: ''}),
     thresholdUnit({kind: 'net-down:eth', unit: 'Gbps'}),
-    thresholdUnit({kind: 'disk-read:sda', unit: 'bytes'}),
-    thresholdUnit({kind: 'disk-read:sda', unit: 'Mbps'}),
+    thresholdUnit({kind: 'disk-read:sda', unit: 'bytes', label: ''}),
+    thresholdUnit({kind: 'disk-read:sda', unit: 'Mbps', label: ''}),
     thresholdUnit({kind: 'disk-read:sda', unit: 'KB/s'})
 ], [['Mbps', 1], ['MB/s', 0.125], ['Gbps', 0.001], ['MB/s', 1], ['Mbps', 8], ['KB/s', 1000]]);
 check('displayModeLabel follows the chosen rate unit', displayModeLabel('net-down:eth', 'value', 1, 'bytes'),
@@ -284,22 +306,29 @@ check('loadSensors reads the defaults', loadSensors(newSettings()).map(sensor =>
 const legacy = newSettings();
 legacy.set_value('sensors', new GLib.Variant('a(ssdd)', [['net-up:eth', 'value', 100, 200]]));
 check('loadSensors carries over the earlier format', loadSensors(legacy),
-    [{kind: 'net-up:eth', display: 'value', warning: 100, critical: 200, decimals: 0, unit: 'bits'}]);
+    [{kind: 'net-up:eth', display: 'value', warning: 100, critical: 200, decimals: 0, unit: 'bits', label: ''}]);
 const roundTrip = newSettings();
 const saved = [
-    {kind: 'gpu:nvidia-0', display: 'both', warning: 80, critical: 93.5, decimals: 2, unit: 'bits'},
-    {kind: 'disk-read:sda', display: 'value', warning: 300, critical: 500, decimals: 1, unit: 'bytes'},
-    {kind: 'net-up:eth', display: 'both', warning: 100, critical: 200, decimals: 0, unit: 'Mbps'}
+    {kind: 'gpu:nvidia-0', display: 'both', warning: 80, critical: 93.5, decimals: 2, unit: 'bits', label: ''},
+    {kind: 'disk-read:sda', display: 'value', warning: 300, critical: 500, decimals: 1, unit: 'bytes', label: ''},
+    {kind: 'net-up:eth', display: 'both', warning: 100, critical: 200, decimals: 0, unit: 'Mbps', label: ''}
 ];
 saveSensors(roundTrip, saved);
 check('saveSensors round-trips through loadSensors', loadSensors(roundTrip), saved);
 saveSensors(legacy, loadSensors(legacy));
 check('saving replaces the earlier format', legacy.get_user_value('sensor-config') !== null, true);
 check('saving clears the earlier format', legacy.get_user_value('sensors'), null);
+const labelled = newSettings();
+saveSensors(labelled, [{...saved[0], label: 'Main'}]);
+check('labels round-trip and are trimmed on load', loadSensors(labelled)[0].label, 'Main');
+labelled.set_value('sensor-config', new GLib.Variant('aa{sv}', [
+    {kind: GLib.Variant.new_string('cpu'), label: GLib.Variant.new_string('  Box  ')}
+]));
+check('loadSensors trims labels', loadSensors(labelled)[0].label, 'Box');
 const unitless = newSettings();
 unitless.set_value('sensor-config', new GLib.Variant('aa{sv}', [{kind: GLib.Variant.new_string('disk-read:sda')}]));
 check('loadSensors fills defaults for the new fields', loadSensors(unitless),
-    [{kind: 'disk-read:sda', display: 'percent', warning: 750, critical: 900, decimals: 0, unit: 'bytes'}]);
+    [{kind: 'disk-read:sda', display: 'percent', warning: 750, critical: 900, decimals: 0, unit: 'bytes', label: ''}]);
 check('new settings have sensible defaults', ['average-samples', 'switch-back-margin', 'panel-index']
     .map(key => newSettings().get_uint(key)).concat(newSettings().get_string('panel-box')), [1, 5, 0, 'right']);
 print(failures ? `${failures} failed` : 'all passed');

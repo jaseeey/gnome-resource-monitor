@@ -24,13 +24,15 @@ import {
 } from './sampler.js';
 import {
     formatSensor,
+    formatTopBar,
     isGpuKind,
     isNetKind,
     kindTarget,
     loadSensors,
     sensorIcon,
     sensorLevel,
-    sensorName
+    sensorName,
+    storageNames
 } from './sensors.js';
 
 const LEVELS = ['warning', 'critical'];
@@ -97,7 +99,7 @@ class Indicator extends PanelMenu.Button {
     #readings = new Map();
     #history = new Map();
     #levels = new Map();
-    #gpuNames = new Map();
+    #names = new Map();
     #previousCpu = null;
     #previousNet = null;
     #previousDisk = null;
@@ -160,6 +162,9 @@ class Indicator extends PanelMenu.Button {
             section.destroy();
         }
         this.#menuSection.removeAll();
+        for (const [key, name] of storageNames()) {
+            this.#names.set(key, name);
+        }
         this.#sensors = loadSensors(this.#settings).map(sensor => {
             const iconFile = this.#iconDir.get_child(`${sensorIcon(sensor.kind)}.svg`);
             const section = new Section(iconFile);
@@ -281,7 +286,7 @@ class Indicator extends PanelMenu.Button {
     #storeGpus(gpus) {
         const readings = new Map();
         for (const gpu of gpus) {
-            this.#gpuNames.set(`gpu:${gpu.id}`, gpu.name);
+            this.#names.set(`gpu:${gpu.id}`, gpu.name);
             readings.set(`gpu:${gpu.id}`, gpu);
             if (gpu.load !== null) {
                 readings.set(`gpu-load:${gpu.id}`, {used: gpu.load, total: 100});
@@ -324,13 +329,13 @@ class Indicator extends PanelMenu.Button {
         const margin = this.#settings.get_uint('switch-back-margin');
         for (const {sensor, section, item} of this.#sensors) {
             const reading = this.#averagedReading(sensor.kind);
-            const name = sensorName(sensor.kind, this.#gpuNames);
+            const name = sensorName(sensor.kind, this.#names);
             const level = reading ? sensorLevel(sensor, reading, this.#levels.get(sensor.kind), margin) : 'normal';
             this.#levels.set(sensor.kind, level);
             section.visible = Boolean(reading);
             if (reading) {
-                section.setReading(formatSensor(sensor, reading), level);
-                section.accessible_name = name;
+                section.setReading(formatTopBar(sensor, reading), level);
+                section.accessible_name = sensor.label ? `${sensor.label}, ${name}` : name;
             }
             // The menu always shows the full reading, whatever the sensor shows in the top bar.
             item.setReading(name, reading ? formatSensor({...sensor, display: 'both'}, reading) : 'Unavailable', level);

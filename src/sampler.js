@@ -359,6 +359,34 @@ export function listDisks(blockPath = '/sys/block') {
 }
 
 /**
+ * Finds the partitions or disks a block device is stored on, following device-mapper devices, such as LUKS or LVM
+ * volumes, down to the devices beneath them.
+ *
+ * @param {string} device - The device path, such as /dev/nvme0n1p3 or /dev/mapper/luks-1234.
+ * @param {string} [classPath] - The block class directory.
+ * @returns {string[]} - Partition or disk names, such as sda1, or an empty list when the device is unknown.
+ */
+export function partitionsOfDevice(device, classPath = '/sys/class/block') {
+    return underlyingDevices(GLib.path_get_basename(readLinkOr(device, device)), classPath);
+}
+
+function underlyingDevices(name, classPath) {
+    const entry = `${classPath}/${name}`;
+    if (!GLib.file_test(entry, GLib.FileTest.EXISTS)) return [];
+    const slaves = listOptionalNames(`${entry}/slaves`).sort();
+    if (slaves.length === 0) return [name];
+    return [...new Set(slaves.flatMap(slave => underlyingDevices(slave, classPath)))];
+}
+
+function readLinkOr(path, fallback) {
+    try {
+        return GLib.file_read_link(path);
+    } catch {
+        return fallback;
+    }
+}
+
+/**
  * Reads the bytes read and written by every block device from /proc/diskstats.
  *
  * @returns {Map<string, DiskCounters>} - Counters keyed by device name.

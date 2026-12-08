@@ -13,7 +13,8 @@
                 disk:MOUNT, disk-read:DISK, disk-write:DISK, net-down:INTERFACE or net-up:INTERFACE), the display mode
                 (percent, value, size or both), the warning and critical thresholds (percentages, degrees Celsius, Mbps
                 for network sensors or MB/s for disk rates), the decimal places shown, and the rate unit (bits or bytes to scale
-                automatically, or Kbps, Mbps, Gbps, KB/s, MB/s or GB/s).
+                automatically, or Kbps, Mbps, Gbps, KB/s, MB/s or GB/s), and an optional label shown in square brackets
+                before the value in the top bar.
             </description>
         </key>
         <key name="sensors" type="a(ssdd)">

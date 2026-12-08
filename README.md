@@ -33,8 +33,11 @@ Open the preferences from the extension's menu or the Extensions app.
   * Processor: CPU usage and CPU temperature
   * Memory: RAM and swap
   * Graphics: VRAM, load and temperature of each GPU
-  * Storage: usage of each mounted drive, and the read and write rates of each physical disk
+  * Storage: usage of each mounted drive, and the read and write rates of each physical disk. Drives are named by
+    the partition they are stored on, such as `Disk (/home on sda1)`, looking through LUKS and LVM volumes.
   * Network: the downstream and upstream rates of each physical network interface
+* **Label**: per sensor, an optional short name shown in square brackets before the value in the top bar, such as
+  `[Work] 54%`, to tell similar sensors apart
 * **Show**: per sensor, a percentage (`95%`), the value (`31.2GB`), value/max (`31.2/32GB`), or both
   (`95% (31.2/32GB)`). CPU usage and GPU load are always percentages, and temperatures and disk rates always values.
 * **Units**: per rate sensor, automatic bits (`Kbps`, `Mbps` or `Gbps`, whichever fits the value) or automatic bytes

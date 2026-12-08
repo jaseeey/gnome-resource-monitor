@@ -1,5 +1,14 @@
 import GLib from 'gi://GLib';
-import { FIXED_RATE_UNITS, formatRate, formatTemperature, formatUsage, ratio, valueLevel } from './sampler.js';
+import {
+    FIXED_RATE_UNITS,
+    formatRate,
+    formatTemperature,
+    formatUsage,
+    listMounts,
+    partitionsOfDevice,
+    ratio,
+    valueLevel
+} from './sampler.js';
 
 export const DISPLAY_MODES = [
     ['percent', 'Percentage'],
@@ -88,7 +97,8 @@ function normalizeSensor(entry) {
         warning: entry.warning ?? defaults.warning,
         critical: entry.critical ?? defaults.critical,
         decimals: Math.min(Math.max(decimals, 0), MAX_DECIMALS),
-        unit: RATE_UNITS.some(([unit]) => unit === entry.unit) ? entry.unit : defaults.unit
+        unit: RATE_UNITS.some(([unit]) => unit === entry.unit) ? entry.unit : defaults.unit,
+        label: typeof entry.label === 'string' ? entry.label.trim() : ''
     };
 }
 
@@ -105,7 +115,8 @@ export function saveSensors(settings, sensors) {
         warning: GLib.Variant.new_double(sensor.warning),
         critical: GLib.Variant.new_double(sensor.critical),
         decimals: GLib.Variant.new_uint32(sensor.decimals),
-        unit: GLib.Variant.new_string(sensor.unit)
+        unit: GLib.Variant.new_string(sensor.unit),
+        label: GLib.Variant.new_string(sensor.label)
     }));
     settings.set_value('sensor-config', new GLib.Variant('aa{sv}', entries));
     settings.reset('sensors');
@@ -128,12 +139,25 @@ export function createSensor(kind, maximum = 0) {
         warning: warning * scale,
         critical: critical * scale,
         decimals: defaultDecimals(kind),
-        unit: defaultUnit(kind)
+        unit: defaultUnit(kind),
+        label: ''
     };
 }
 
 /**
- * Formats a sensor's reading for the top bar in its display mode.
+ * Formats a sensor's reading for the top bar, after its label in square brackets when it has one, such as [Work] 54%.
+ *
+ * @param {Sensor} sensor - The sensor.
+ * @param {Usage} reading - The reading.
+ * @returns {string} - The label text.
+ */
+export function formatTopBar(sensor, reading) {
+    const value = formatSensor(sensor, reading);
+    return sensor.label ? `[${sensor.label}] ${value}` : value;
+}
+
+/**
+ * Formats a sensor's reading in its display mode.
  *
  * @param {Sensor} sensor - The sensor.
  * @param {Usage} reading - The reading.
@@ -281,17 +305,36 @@ export function sensorIcon(kind) {
 }
 
 /**
- * Returns a readable name for a resource, using the GPU model name when it is known.
+ * Returns a readable name for a resource, using the GPU model and the partition a drive is stored on where they are
+ * known, such as Disk (/home on sda1), so several disks can be told apart.
  *
  * @param {string} kind - The resource, such as cpu or gpu:nvidia-0.
- * @param {Map<string, string>} gpuNames - Detected GPU names keyed by their VRAM kind, such as gpu:nvidia-0.
+ * @param {Map<string, string>} names - GPU models keyed by gpu:ID, and partitions from storageNames keyed by disk:MOUNT.
  * @returns {string} - The name to show.
  */
-export function sensorName(kind, gpuNames) {
+export function sensorName(kind, names) {
     if (NAMES[kind]) return NAMES[kind];
     const target = kindTarget(kind);
     const label = LABELS[kindType(kind)] ?? 'VRAM';
-    return `${label} (${isGpuKind(kind) ? gpuNames.get(`gpu:${target}`) ?? target : target})`;
+    if (isGpuKind(kind)) return `${label} (${names.get(`gpu:${target}`) ?? target})`;
+    if (names.has(kind)) return `${label} (${target} on ${names.get(kind)})`;
+    return `${label} (${target})`;
+}
+
+/**
+ * Describes each mounted filesystem by the partitions it is stored on, looking through LUKS and LVM volumes.
+ *
+ * @returns {Map<string, string>} - Partition names keyed by disk:MOUNT kind, such as sda1 for disk:/home.
+ */
+export function storageNames() {
+    const names = new Map();
+    for (const {device, mount} of listMounts()) {
+        const partitions = partitionsOfDevice(device);
+        if (partitions.length > 0) {
+            names.set(`disk:${mount}`, partitions.join(' and '));
+        }
+    }
+    return names;
 }
 
 /**
@@ -327,6 +370,7 @@ function kindType(kind) {
  * @property {number} critical - Where the sensor turns red: a percentage, degrees Celsius, or the stored rate unit.
  * @property {number} decimals - Decimal places shown for sizes, rates and temperatures, from 0 to 2.
  * @property {string} unit - How a rate sensor shows its rate: bits or bytes scaled automatically, or a fixed unit such as Mbps.
+ * @property {string} label - A short name shown in square brackets before the value in the top bar, or empty for none.
  */
 
 /**

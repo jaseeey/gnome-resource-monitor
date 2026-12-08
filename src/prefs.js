@@ -26,6 +26,7 @@ import {
     saveSensors,
     sensorFamily,
     sensorName,
+    storageNames,
     thresholdUnit
 } from './sensors.js';
 
@@ -87,7 +88,7 @@ export default class ResourceMonitorPreferences extends ExtensionPreferences {
     async #readResources() {
         const {memory, swap} = readMemory();
         const {gpus} = await readGpus(null);
-        const gpuNames = new Map(gpus.map(gpu => [`gpu:${gpu.id}`, gpu.name]));
+        const names = new Map([...gpus.map(gpu => [`gpu:${gpu.id}`, gpu.name]), ...storageNames()]);
         const resources = [
             ['Processor', 'cpu', 0],
             ...(readCpuTemperature() === null ? [] : [['Processor', 'cpu-temp', 0]]),
@@ -105,7 +106,7 @@ export default class ResourceMonitorPreferences extends ExtensionPreferences {
                 return [['Network', `net-down:${name}`, speed], ['Network', `net-up:${name}`, speed]];
             })
         ];
-        return new Map(resources.map(([category, kind, total]) => [kind, {category, name: sensorName(kind, gpuNames), total}]));
+        return new Map(resources.map(([category, kind, total]) => [kind, {category, name: sensorName(kind, names), total}]));
     }
 
     #buildGeneralGroup(settings) {
@@ -270,6 +271,7 @@ class SensorsEditor {
         row.add_prefix(this.#buildDragHandle(row));
         row.add_controller(this.#buildDropTarget(row));
         row.add_suffix(this.#buildRemoveButton(sensor));
+        row.add_row(this.#buildLabelRow(sensor, row));
         const displayRow = hasDisplayModes(sensor.kind) ? this.#buildDisplayRow(sensor, row) : null;
         if (displayRow) {
             row.add_row(displayRow);
@@ -365,6 +367,16 @@ class SensorsEditor {
             this.#reload();
         });
         return button;
+    }
+
+    #buildLabelRow(sensor, expander) {
+        const row = new Adw.EntryRow({title: 'Label in top bar, such as Work', text: sensor.label, show_apply_button: true});
+        row.connect('apply', () => {
+            sensor.label = row.text.trim();
+            this.#save();
+            this.#updateSummary(sensor, expander);
+        });
+        return row;
     }
 
     #buildDisplayRow(sensor, expander) {
@@ -524,7 +536,8 @@ class SensorsEditor {
         const [unit, factor] = family === 'rate' ? thresholdUnit(sensor) : [family === 'temperature' ? '°C' : '%', 1];
         const format = value => `${Number((value * factor).toFixed(2))}${unit}`;
         const thresholds = `Warning at ${format(sensor.warning)} · Critical at ${format(sensor.critical)}`;
-        row.subtitle = hasDisplayModes(sensor.kind) ? `${mode} · ${thresholds}` : thresholds;
+        const details = hasDisplayModes(sensor.kind) ? `${mode} · ${thresholds}` : thresholds;
+        row.subtitle = sensor.label ? `[${sensor.label}] · ${details}` : details;
     }
 
     #onSensorsChanged() {
