@@ -1,0 +1,249 @@
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
+import Shell from 'gi://Shell';
+import St from 'gi://St';
+import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
+import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import { cpuUsage, formatUsage, ratio, readCpuTimes, readGpus, readMemory, usageLevel } from './sampler.js';
+import { displayModeOf, isGpuKind, loadSensors, sensorIcon, sensorName } from './sensors.js';
+
+const LEVELS = ['warning', 'critical'];
+
+/**
+ * Adds the resource monitor indicator to the top bar while the extension is enabled.
+ */
+export default class ResourceMonitorExtension extends Extension {
+
+    /**
+     * Creates the indicator and adds it to the top bar.
+     */
+    enable() {
+        this._indicator = new Indicator(this);
+        Main.panel.addToStatusArea(this.uuid, this._indicator);
+    }
+
+    /**
+     * Destroys the indicator.
+     */
+    disable() {
+        this._indicator.destroy();
+        this._indicator = null;
+    }
+}
+
+/**
+ * A top-bar button that shows one icon and value per configured sensor and polls the resources on a shared timer.
+ */
+class Indicator extends PanelMenu.Button {
+
+    static {
+        GObject.registerClass(this);
+    }
+
+    #extension;
+    #settings;
+    #iconDir;
+    #box;
+    #placeholder;
+    #sensors = [];
+    #readings = new Map();
+    #gpuNames = new Map();
+    #gpuItems = new Map();
+    #gpuSection;
+    #previousCpu = null;
+    #timerId = 0;
+    #cancellable = new Gio.Cancellable();
+    #isReadingGpus = false;
+    #lastGpuError = '';
+    constructor(extension) {
+        super(0.5, extension.metadata.name);
+        this.#extension = extension;
+        this.#settings = extension.getSettings();
+        this.#iconDir = extension.dir.get_child('icons');
+        this.#box = new St.BoxLayout();
+        this.#placeholder = new St.Icon({
+            style_class: 'system-status-icon',
+            gicon: new Gio.FileIcon({file: this.#iconDir.get_child('processor-symbolic.svg')})
+        });
+        this.#box.add_child(this.#placeholder);
+        this.add_child(this.#box);
+        this.#buildMenu();
+        this.#buildSections();
+        this.#settings.connectObject('changed', (_settings, key) => this.#onSettingChanged(key), this);
+        this.connect('destroy', () => this.#onDestroy());
+        this.#update();
+        this.#restartTimer();
+    }
+
+    #buildMenu() {
+        this.#gpuSection = new PopupMenu.PopupMenuSection();
+        this.menu.addMenuItem(this.#gpuSection);
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        this.menu.addAction('Open System Monitor', () => this.#openSystemMonitor());
+        this.menu.addAction('Preferences', () => this.#extension.openPreferences());
+    }
+
+    #openSystemMonitor() {
+        Shell.AppSystem.get_default().lookup_app('org.gnome.SystemMonitor.desktop')?.activate();
+        Main.overview.hide();
+    }
+
+    #onSettingChanged(key) {
+        if (key === 'update-interval') {
+            this.#restartTimer();
+        } else if (key === 'sensors') {
+            this.#buildSections();
+            this.#render();
+            this.#updateGpusIfNeeded();
+        }
+    }
+
+    #buildSections() {
+        for (const {section} of this.#sensors) {
+            section.destroy();
+        }
+        this.#sensors = loadSensors(this.#settings).map(sensor => {
+            const section = new Section(this.#iconDir.get_child(`${sensorIcon(sensor.kind)}.svg`));
+            this.#box.add_child(section);
+            return {sensor, section};
+        });
+    }
+
+    #restartTimer() {
+        this.#stopTimer();
+        const interval = this.#settings.get_uint('update-interval');
+        this.#timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, interval, () => {
+            this.#update();
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    #update() {
+        const cpuTimes = readCpuTimes();
+        const cpu = cpuUsage(this.#previousCpu, cpuTimes);
+        this.#previousCpu = cpuTimes;
+        const {memory, swap} = readMemory();
+        this.#readings.set('cpu', {used: cpu, total: 1});
+        this.#readings.set('memory', memory);
+        this.#readings.set('swap', swap);
+        this.#render();
+        this.#updateGpusIfNeeded();
+    }
+
+    #updateGpusIfNeeded() {
+        if (this.#sensors.some(({sensor}) => isGpuKind(sensor.kind))) {
+            this.#updateGpus();
+        } else {
+            this.#storeGpus([]);
+        }
+    }
+
+    async #updateGpus() {
+        if (this.#isReadingGpus) return;
+        this.#isReadingGpus = true;
+        try {
+            const {gpus, errors} = await readGpus(this.#cancellable);
+            if (this.#cancellable.is_cancelled()) return;
+            this.#logGpuErrors(errors);
+            this.#storeGpus(gpus);
+            this.#render();
+        } finally {
+            this.#isReadingGpus = false;
+        }
+    }
+
+    #logGpuErrors(errors) {
+        const message = errors.map(err => err.message).join('; ');
+        if (message && message !== this.#lastGpuError) {
+            console.warn(`${this.#extension.uuid}: could not read VRAM: ${message}`);
+        }
+        this.#lastGpuError = message;
+    }
+
+    #storeGpus(gpus) {
+        const kinds = new Set(gpus.map(gpu => `gpu:${gpu.id}`));
+        for (const [kind, item] of this.#gpuItems) {
+            if (!kinds.has(kind)) {
+                item.destroy();
+                this.#gpuItems.delete(kind);
+                this.#readings.delete(kind);
+            }
+        }
+        for (const gpu of gpus) {
+            const kind = `gpu:${gpu.id}`;
+            this.#readings.set(kind, gpu);
+            this.#gpuNames.set(kind, gpu.name);
+            if (!this.#gpuItems.has(kind)) {
+                const item = new PopupMenu.PopupMenuItem(gpu.name, {reactive: false});
+                this.#gpuSection.addMenuItem(item);
+                this.#gpuItems.set(kind, item);
+            }
+            this.#gpuItems.get(kind).label.text = `${gpu.name}: ${formatUsage(gpu, 'both')}`;
+        }
+    }
+
+    #render() {
+        for (const {sensor, section} of this.#sensors) {
+            const reading = this.#readings.get(sensor.kind);
+            section.visible = Boolean(reading);
+            if (reading) {
+                const level = usageLevel(ratio(reading), sensor.warning, sensor.critical);
+                section.setReading(formatUsage(reading, displayModeOf(sensor)), level);
+                section.accessible_name = sensorName(sensor.kind, this.#gpuNames);
+            }
+        }
+        this.#placeholder.visible = !this.#sensors.some(({section}) => section.visible);
+    }
+
+    #onDestroy() {
+        this.#stopTimer();
+        this.#cancellable.cancel();
+        this.#settings = null;
+    }
+
+    #stopTimer() {
+        if (this.#timerId) {
+            GLib.source_remove(this.#timerId);
+            this.#timerId = 0;
+        }
+    }
+}
+
+/**
+ * One icon and value pair in the top bar, coloured by its usage level.
+ */
+class Section extends St.BoxLayout {
+
+    static {
+        GObject.registerClass(this);
+    }
+
+    #label;
+    constructor(iconFile) {
+        super({style_class: 'resource-monitor-section'});
+        this.add_child(new St.Icon({style_class: 'resource-monitor-icon', gicon: new Gio.FileIcon({file: iconFile})}));
+        this.#label = new St.Label({style_class: 'resource-monitor-label', y_align: Clutter.ActorAlign.CENTER});
+        this.add_child(this.#label);
+    }
+
+    /**
+     * Shows a new value and switches the colour to match its usage level.
+     *
+     * @param {string} text - The value to show.
+     * @param {string} level - One of normal, warning or critical.
+     */
+    setReading(text, level) {
+        this.#label.text = text;
+        for (const name of LEVELS) {
+            if (name === level) {
+                this.add_style_class_name(name);
+            } else {
+                this.remove_style_class_name(name);
+            }
+        }
+    }
+}

@@ -1,0 +1,13 @@
+{
+    "name": "Resource Monitor",
+    "description": "Shows CPU, RAM, swap and per-GPU VRAM usage in the top bar, turning orange and red past configurable thresholds.",
+    "uuid": "resource-monitor@jasey.io",
+    "settings-schema": "org.gnome.shell.extensions.resource-monitor",
+    "shell-version": [
+        "48",
+        "49",
+        "50",
+        "51"
+    ],
+    "version": 1
+}

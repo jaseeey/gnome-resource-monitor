@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+    <schema id="org.gnome.shell.extensions.resource-monitor" path="/org/gnome/shell/extensions/resource-monitor/">
+        <key name="sensors" type="a(ssdd)">
+            <default>[('cpu', 'percent', 75.0, 90.0), ('memory', 'percent', 75.0, 90.0), ('swap', 'percent', 75.0, 90.0)]</default>
+            <summary>Sensors shown in the top bar, in order</summary>
+            <description>
+                Each entry is the resource (cpu, memory, swap or gpu:ID), the display mode (percent, size or both), and
+                the warning and critical thresholds as usage percentages.
+            </description>
+        </key>
+        <key name="update-interval" type="u">
+            <range min="1" max="10"/>
+            <default>2</default>
+            <summary>Seconds between updates</summary>
+        </key>
+    </schema>
+</schemalist>

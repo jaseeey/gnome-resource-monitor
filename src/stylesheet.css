@@ -1,0 +1,21 @@
+.resource-monitor-section {
+    padding: 0 9px;
+}
+
+.resource-monitor-icon {
+    icon-size: 1.08em;
+    padding-right: 2px;
+}
+
+.resource-monitor-label {
+    font-size: 0.9em;
+    font-feature-settings: "tnum";
+}
+
+.panel-button .resource-monitor-section.warning {
+    color: #ff7800;
+}
+
+.panel-button .resource-monitor-section.critical {
+    color: #ed333b;
+}
