@@ -9,9 +9,11 @@
             ]</default>
             <summary>Sensors shown in the top bar, in order</summary>
             <description>
-                Each entry has the resource as kind (cpu, memory, swap, gpu:ID, net-down:INTERFACE or net-up:INTERFACE),
-                the display mode (percent, value, size or both), the warning and critical thresholds (usage percentages,
-                or Mbps for network sensors), and the decimal places shown for GB and Mbps values.
+                Each entry has the resource as kind (cpu, memory, swap, cpu-temp, gpu:ID, gpu-load:ID, gpu-temp:ID,
+                disk:MOUNT, disk-read:DISK, disk-write:DISK, net-down:INTERFACE or net-up:INTERFACE), the display mode
+                (percent, value, size or both), the warning and critical thresholds (percentages, degrees Celsius, Mbps
+                for network sensors or MB/s for disk rates), the decimal places shown, and the rate unit (bits or bytes to scale
+                automatically, or Kbps, Mbps, Gbps, KB/s, MB/s or GB/s).
             </description>
         </key>
         <key name="sensors" type="a(ssdd)">
@@ -23,6 +25,34 @@
             <range min="1" max="10"/>
             <default>2</default>
             <summary>Seconds between updates</summary>
+        </key>
+        <key name="average-samples" type="u">
+            <range min="1" max="10"/>
+            <default>1</default>
+            <summary>Updates averaged before a value is shown</summary>
+            <description>1 shows each update as it is read.</description>
+        </key>
+        <key name="switch-back-margin" type="u">
+            <range min="0" max="20"/>
+            <default>5</default>
+            <summary>Switch-back margin</summary>
+            <description>
+                How far, as a percentage of a threshold, a value must fall below it before the sensor's colour clears.
+            </description>
+        </key>
+        <key name="panel-box" type="s">
+            <choices>
+                <choice value="left"/>
+                <choice value="center"/>
+                <choice value="right"/>
+            </choices>
+            <default>'right'</default>
+            <summary>Top-bar area the indicator sits in</summary>
+        </key>
+        <key name="panel-index" type="u">
+            <range min="0" max="20"/>
+            <default>0</default>
+            <summary>Position among the other indicators in that area, 0 being first</summary>
         </key>
     </schema>
 </schemalist>

@@ -1,7 +1,7 @@
 # Resource Monitor
 
-A GNOME Shell extension that shows CPU, RAM, swap, VRAM and network usage in the top bar, one icon and value per
-resource. Each GPU with dedicated memory can have its own entry. A value turns orange at the warning threshold and red
+A GNOME Shell extension that shows CPU, RAM, swap, GPU, disk and network usage and temperatures in the top bar, one icon
+and value per resource. Each GPU, disk and network interface can have its own entries. A value turns orange at the warning threshold and red
 at the critical threshold. Clicking the indicator lists every sensor with its full reading, such as `95% (31.2/32GB)`.
 
 ## Requirements
@@ -9,6 +9,7 @@ at the critical threshold. Clicking the indicator lists every sensor with its fu
 * GNOME Shell 48 to 51 (tested on 51)
 * NVIDIA GPUs: `nvidia-smi` on the `PATH` (installed with the proprietary driver)
 * AMD GPUs: the `amdgpu` driver, read through sysfs
+* CPU temperature: the `coretemp` (Intel), `k10temp` or `zenpower` (AMD), or `cpu_thermal` (Arm) hwmon driver
 
 Integrated Intel graphics share system RAM and have no VRAM to report, so they are not listed. While every NVIDIA card is
 runtime-suspended (hybrid-graphics laptops), the extension skips `nvidia-smi` so it does not wake the GPU, and shows it
@@ -27,19 +28,33 @@ On Wayland, log out and back in so GNOME Shell picks up the new extension, then 
 
 Open the preferences from the extension's menu or the Extensions app.
 
-* **Sensors**: add CPU, RAM, swap, any detected GPU, or the downstream or upstream rate of any physical network
-  interface with the **+** button; they appear in the top bar in list order.
-  The same resource can be added more than once.
+* **Sensors**: add any of these with the **+** button; they appear in the top bar in list order, and the same resource
+  can be added more than once:
+  * Processor: CPU usage and CPU temperature
+  * Memory: RAM and swap
+  * Graphics: VRAM, load and temperature of each GPU
+  * Storage: usage of each mounted drive, and the read and write rates of each physical disk
+  * Network: the downstream and upstream rates of each physical network interface
 * **Show**: per sensor, a percentage (`95%`), the value (`31.2GB`), value/max (`31.2/32GB`), or both
-  (`95% (31.2/32GB)`); CPU is always a percentage
-* **Decimal places**: per sensor, 0 to 2 for GB and Mbps values (1 for GB and 0 for Mbps by default); percentages are
-  whole numbers
-* **Warning / Critical**: per sensor, where it turns orange and red, 75% and 90% by default. Enter either the percentage
-  or the GB value; the other follows it, and warning stays at or below critical.
-* **Network thresholds** are set in Mbps, independently for downstream and upstream, and pinned to a percentage of the
-  interface's link speed. Wi-Fi does not report a link speed, so Wi-Fi sensors show only the rate (`123Mbps`) and
-  take thresholds in Mbps alone.
+  (`95% (31.2/32GB)`). CPU usage and GPU load are always percentages, and temperatures and disk rates always values.
+* **Units**: per rate sensor, automatic bits (`Kbps`, `Mbps` or `Gbps`, whichever fits the value) or automatic bytes
+  (`KB/s`, `MB/s` or `GB/s`), or one fixed unit such as `Mbps` (`123/1000Mbps`); network sensors default to automatic
+  bits and disk rates to automatic bytes. Thresholds are set in the fixed unit, or in Mbps or MB/s when automatic.
+* **Decimal places**: per sensor, 0 to 2 (1 for GB values and 0 otherwise by default); percentages are whole numbers
+* **Warning / Critical**: per sensor, where it turns orange and red: 75% and 90% by default, or 80°C and 95°C for
+  temperatures. Enter either the percentage or the GB value; the other follows it, and warning stays at or below
+  critical.
+* **Rate thresholds** follow the sensor's units. Network thresholds are pinned to a percentage of the interface's link
+  speed. Wi-Fi does not report a link speed, so Wi-Fi sensors show only the rate (`123Mbps`) and take thresholds in the
+  rate alone, as disk rates do.
 * **Update interval**: 1 to 10 seconds
+* **Average over**: 1 to 10 updates averaged before a value is shown, to smooth out spikes (1, no averaging, by default)
+* **Switch-back margin**: how far below a threshold, as a percentage of it, a value must fall before its colour clears,
+  so a value hovering at a threshold does not flicker (5% by default)
+* **Top-bar area** and **Position in top bar**: the left, centre or right of the top bar, and the order among the
+  other icons there
+
+Sizes are in decimal GB (10^9 bytes), as GNOME System Monitor and Files report them.
 
 ## Development
 
@@ -49,8 +64,8 @@ make test
 
 The tests exercise the parsers in `src/sampler.js` and read the live `/proc` and sysfs files.
 
-Icons for CPU, RAM, swap, download and upload come from the GNOME System Monitor extension; all icons are CC0 (see
-`src/icons/*.license`).
+Icons for CPU, RAM, swap, download and upload come from the GNOME System Monitor extension, and the rest were drawn for
+this extension; all icons are CC0 (see `src/icons/*.license`).
 
 ## Licence
 

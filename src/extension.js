@@ -10,45 +10,70 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {
     cpuUsage,
+    diskRates,
     netRates,
+    readCpuTemperature,
     readCpuTimes,
+    readDiskCounters,
+    readDiskUsage,
     readGpus,
     readLinkSpeed,
     readMemory,
+    readMountPoints,
     readNetCounters
 } from './sampler.js';
 import {
     formatSensor,
     isGpuKind,
     isNetKind,
+    kindTarget,
     loadSensors,
-    netInterface,
     sensorIcon,
     sensorLevel,
     sensorName
 } from './sensors.js';
 
 const LEVELS = ['warning', 'critical'];
+const MAX_AVERAGE_SAMPLES = 10;
+const ALWAYS_READ = ['cpu', 'memory', 'swap'];
 
 /**
- * Adds the resource monitor indicator to the top bar while the extension is enabled.
+ * Adds the resource monitor indicator to the top bar while the extension is enabled, in the area and position chosen in
+ * the preferences.
  */
 export default class ResourceMonitorExtension extends Extension {
+
+    #settings = null;
+    #indicator = null;
 
     /**
      * Creates the indicator and adds it to the top bar.
      */
     enable() {
-        this._indicator = new Indicator(this);
-        Main.panel.addToStatusArea(this.uuid, this._indicator);
+        this.#settings = this.getSettings();
+        this.#settings.connectObject(
+            'changed::panel-box', () => this.#placeIndicator(),
+            'changed::panel-index', () => this.#placeIndicator(),
+            this
+        );
+        this.#placeIndicator();
+    }
+
+    #placeIndicator() {
+        this.#indicator?.destroy();
+        this.#indicator = new Indicator(this);
+        const index = this.#settings.get_uint('panel-index');
+        Main.panel.addToStatusArea(this.uuid, this.#indicator, index, this.#settings.get_string('panel-box'));
     }
 
     /**
      * Destroys the indicator.
      */
     disable() {
-        this._indicator.destroy();
-        this._indicator = null;
+        this.#settings.disconnectObject(this);
+        this.#settings = null;
+        this.#indicator.destroy();
+        this.#indicator = null;
     }
 }
 
@@ -67,14 +92,18 @@ class Indicator extends PanelMenu.Button {
     #iconDir;
     #box;
     #placeholder;
+    #menuSection;
     #sensors = [];
     #readings = new Map();
+    #history = new Map();
+    #levels = new Map();
     #gpuNames = new Map();
-    #menuSection;
     #previousCpu = null;
     #previousNet = null;
-    #previousNetTime = 0;
+    #previousDisk = null;
+    #previousTime = 0;
     #netRates = new Map();
+    #diskRates = new Map();
     #timerId = 0;
     #cancellable = new Gio.Cancellable();
     #isReadingGpus = false;
@@ -117,9 +146,12 @@ class Indicator extends PanelMenu.Button {
             this.#restartTimer();
         } else if (key === 'sensor-config' || key === 'sensors') {
             this.#buildSections();
-            this.#applyNetRates();
+            this.#dropUnusedReadings();
+            this.#applySamples();
             this.#render();
             this.#updateGpusIfNeeded();
+        } else if (key === 'average-samples' || key === 'switch-back-margin') {
+            this.#render();
         }
     }
 
@@ -138,6 +170,21 @@ class Indicator extends PanelMenu.Button {
         });
     }
 
+    #dropUnusedReadings() {
+        const kinds = new Set(this.#sensors.map(({sensor}) => sensor.kind));
+        for (const kind of this.#readings.keys()) {
+            if (!kinds.has(kind) && !ALWAYS_READ.includes(kind)) {
+                this.#readings.delete(kind);
+                this.#history.delete(kind);
+            }
+        }
+        for (const kind of this.#levels.keys()) {
+            if (!kinds.has(kind)) {
+                this.#levels.delete(kind);
+            }
+        }
+    }
+
     #restartTimer() {
         this.#stopTimer();
         const interval = this.#settings.get_uint('update-interval');
@@ -148,43 +195,56 @@ class Indicator extends PanelMenu.Button {
     }
 
     #update() {
+        // The first sample has no earlier counters, so its CPU and rate values are placeholders that must not be averaged.
+        const isFirstSample = this.#previousCpu === null;
         const cpuTimes = readCpuTimes();
         const cpu = cpuUsage(this.#previousCpu, cpuTimes);
         this.#previousCpu = cpuTimes;
         const {memory, swap} = readMemory();
-        this.#readings.set('cpu', {used: cpu, total: 1});
-        this.#readings.set('memory', memory);
-        this.#readings.set('swap', swap);
-        this.#updateNetwork();
+        this.#setReading('cpu', {used: cpu, total: 1});
+        this.#setReading('memory', memory);
+        this.#setReading('swap', swap);
+        this.#sampleCounters();
+        this.#applySamples();
+        if (!isFirstSample) {
+            this.#record(kind => !isGpuKind(kind));
+        }
         this.#render();
         this.#updateGpusIfNeeded();
     }
 
-    #updateNetwork() {
+    #sampleCounters() {
         const now = GLib.get_monotonic_time();
-        const counters = readNetCounters();
-        this.#netRates = netRates(this.#previousNet, counters, (now - this.#previousNetTime) / GLib.USEC_PER_SEC);
-        this.#previousNet = counters;
-        this.#previousNetTime = now;
-        this.#applyNetRates();
+        const seconds = (now - this.#previousTime) / GLib.USEC_PER_SEC;
+        const net = readNetCounters();
+        const disk = readDiskCounters();
+        this.#netRates = netRates(this.#previousNet, net, seconds);
+        this.#diskRates = diskRates(this.#previousDisk, disk, seconds);
+        this.#previousNet = net;
+        this.#previousDisk = disk;
+        this.#previousTime = now;
     }
 
-    #applyNetRates() {
-        for (const {sensor} of this.#sensors) {
-            if (isNetKind(sensor.kind)) {
-                const name = netInterface(sensor.kind);
-                this.#setNetReading(sensor.kind, this.#netRates.get(name), name);
+    #applySamples() {
+        const mountPoints = this.#sensors.some(({sensor}) => sensor.kind.startsWith('disk:')) ? readMountPoints() : null;
+        for (const {sensor: {kind}} of this.#sensors) {
+            const target = kindTarget(kind);
+            if (isNetKind(kind)) {
+                const rate = this.#netRates.get(target);
+                const used = kind.startsWith('net-down:') ? rate?.down : rate?.up;
+                this.#setReading(kind, rate ? {used, total: readLinkSpeed(target)} : null);
+            } else if (kind.startsWith('disk-')) {
+                const rate = this.#diskRates.get(target);
+                const used = kind.startsWith('disk-read:') ? rate?.read : rate?.write;
+                this.#setReading(kind, rate ? {used, total: 0} : null);
+            } else if (kind.startsWith('disk:')) {
+                // An unmounted mount point is a plain directory, which would report its parent filesystem.
+                this.#setReading(kind, mountPoints.has(target) ? readDiskUsage(target) : null);
+            } else if (kind === 'cpu-temp') {
+                const temperature = readCpuTemperature();
+                this.#setReading(kind, temperature === null ? null : {used: temperature, total: 0});
             }
         }
-    }
-
-    #setNetReading(kind, rate, name) {
-        if (!rate) {
-            this.#readings.delete(kind);
-            return;
-        }
-        const used = kind.startsWith('net-down:') ? rate.down : rate.up;
-        this.#readings.set(kind, {used, total: readLinkSpeed(name)});
     }
 
     #updateGpusIfNeeded() {
@@ -203,6 +263,7 @@ class Indicator extends PanelMenu.Button {
             if (this.#cancellable.is_cancelled()) return;
             this.#logGpuErrors(errors);
             this.#storeGpus(gpus);
+            this.#record(isGpuKind);
             this.#render();
         } finally {
             this.#isReadingGpus = false;
@@ -212,29 +273,60 @@ class Indicator extends PanelMenu.Button {
     #logGpuErrors(errors) {
         const message = errors.map(err => err.message).join('; ');
         if (message && message !== this.#lastGpuError) {
-            console.warn(`${this.#extension.uuid}: could not read VRAM: ${message}`);
+            console.warn(`${this.#extension.uuid}: could not read GPUs: ${message}`);
         }
         this.#lastGpuError = message;
     }
 
     #storeGpus(gpus) {
-        for (const kind of this.#readings.keys()) {
-            if (isGpuKind(kind)) {
-                this.#readings.delete(kind);
+        const readings = new Map();
+        for (const gpu of gpus) {
+            this.#gpuNames.set(`gpu:${gpu.id}`, gpu.name);
+            readings.set(`gpu:${gpu.id}`, gpu);
+            if (gpu.load !== null) {
+                readings.set(`gpu-load:${gpu.id}`, {used: gpu.load, total: 100});
+            }
+            if (gpu.temperature !== null) {
+                readings.set(`gpu-temp:${gpu.id}`, {used: gpu.temperature, total: 0});
             }
         }
-        for (const gpu of gpus) {
-            const kind = `gpu:${gpu.id}`;
-            this.#readings.set(kind, gpu);
-            this.#gpuNames.set(kind, gpu.name);
+        for (const kind of [...this.#readings.keys()].filter(isGpuKind)) {
+            if (!readings.has(kind)) {
+                this.#setReading(kind, null);
+            }
+        }
+        for (const [kind, reading] of readings) {
+            this.#setReading(kind, reading);
+        }
+    }
+
+    #setReading(kind, reading) {
+        if (reading) {
+            this.#readings.set(kind, reading);
+        } else {
+            this.#readings.delete(kind);
+            this.#history.delete(kind);
+        }
+    }
+
+    // Only fresh samples are recorded, so re-applying samples after a settings change does not count one twice.
+    #record(isIncluded) {
+        for (const [kind, reading] of this.#readings) {
+            if (isIncluded(kind)) {
+                const samples = this.#history.get(kind) ?? [];
+                samples.push(reading.used);
+                this.#history.set(kind, samples.slice(-MAX_AVERAGE_SAMPLES));
+            }
         }
     }
 
     #render() {
+        const margin = this.#settings.get_uint('switch-back-margin');
         for (const {sensor, section, item} of this.#sensors) {
-            const reading = this.#readings.get(sensor.kind);
+            const reading = this.#averagedReading(sensor.kind);
             const name = sensorName(sensor.kind, this.#gpuNames);
-            const level = reading ? sensorLevel(sensor, reading) : 'normal';
+            const level = reading ? sensorLevel(sensor, reading, this.#levels.get(sensor.kind), margin) : 'normal';
+            this.#levels.set(sensor.kind, level);
             section.visible = Boolean(reading);
             if (reading) {
                 section.setReading(formatSensor(sensor, reading), level);
@@ -244,6 +336,13 @@ class Indicator extends PanelMenu.Button {
             item.setReading(name, reading ? formatSensor({...sensor, display: 'both'}, reading) : 'Unavailable', level);
         }
         this.#placeholder.visible = !this.#sensors.some(({section}) => section.visible);
+    }
+
+    #averagedReading(kind) {
+        const reading = this.#readings.get(kind);
+        const samples = (this.#history.get(kind) ?? []).slice(-this.#settings.get_uint('average-samples'));
+        if (!reading || samples.length === 0) return reading;
+        return {...reading, used: samples.reduce((total, value) => total + value, 0) / samples.length};
     }
 
     #onDestroy() {

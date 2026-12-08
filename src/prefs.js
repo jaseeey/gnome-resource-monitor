@@ -4,20 +4,34 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
-import { listNetworkInterfaces, readGpus, readLinkSpeed, readMemory } from './sampler.js';
+import {
+    listDisks,
+    listMounts,
+    listNetworkInterfaces,
+    readCpuTemperature,
+    readDiskUsage,
+    readGpus,
+    readLinkSpeed,
+    readMemory
+} from './sampler.js';
 import {
     createSensor,
     DISPLAY_MODES,
     displayModeLabel,
     displayModeOf,
-    hasSize,
-    isNetKind,
+    hasDecimals,
+    hasDisplayModes,
     loadSensors,
+    RATE_UNITS,
     saveSensors,
-    sensorName
+    sensorFamily,
+    sensorName,
+    thresholdUnit
 } from './sensors.js';
 
-const GIB = 1024 ** 3;
+const GB = 1e9;
+const PANEL_BOXES = [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']];
+const DECIMALS_SUBTITLES = {size: 'For GB values', rate: 'For rates', temperature: 'For temperatures'};
 const LICENSE_URL = 'https://www.gnu.org/licenses/old-licenses/gpl-2.0.html';
 const PREFS_CSS = `
     row.sensor-row:drop(active) { box-shadow: none; }
@@ -74,22 +88,55 @@ export default class ResourceMonitorPreferences extends ExtensionPreferences {
         const {memory, swap} = readMemory();
         const {gpus} = await readGpus(null);
         const gpuNames = new Map(gpus.map(gpu => [`gpu:${gpu.id}`, gpu.name]));
-        const networks = listNetworkInterfaces().flatMap(name => {
-            const speed = readLinkSpeed(name);
-            return [[`net-down:${name}`, speed], [`net-up:${name}`, speed]];
-        });
-        const totals = [['cpu', 0], ['memory', memory.total], ['swap', swap.total]]
-            .concat(gpus.map(gpu => [`gpu:${gpu.id}`, gpu.total]), networks);
-        return new Map(totals.map(([kind, total]) => [kind, {name: sensorName(kind, gpuNames), total}]));
+        const resources = [
+            ['Processor', 'cpu', 0],
+            ...(readCpuTemperature() === null ? [] : [['Processor', 'cpu-temp', 0]]),
+            ['Memory', 'memory', memory.total],
+            ['Memory', 'swap', swap.total],
+            ...gpus.flatMap(gpu => [
+                ['Graphics', `gpu:${gpu.id}`, gpu.total],
+                ...(gpu.load === null ? [] : [['Graphics', `gpu-load:${gpu.id}`, 100]]),
+                ...(gpu.temperature === null ? [] : [['Graphics', `gpu-temp:${gpu.id}`, 0]])
+            ]),
+            ...listMounts().map(({mount}) => ['Storage', `disk:${mount}`, readDiskUsage(mount)?.total ?? 0]),
+            ...listDisks().flatMap(disk => [['Storage', `disk-read:${disk}`, 0], ['Storage', `disk-write:${disk}`, 0]]),
+            ...listNetworkInterfaces().flatMap(name => {
+                const speed = readLinkSpeed(name);
+                return [['Network', `net-down:${name}`, speed], ['Network', `net-up:${name}`, speed]];
+            })
+        ];
+        return new Map(resources.map(([category, kind, total]) => [kind, {category, name: sensorName(kind, gpuNames), total}]));
     }
 
     #buildGeneralGroup(settings) {
         const group = new Adw.PreferencesGroup({title: 'General'});
-        const row = Adw.SpinRow.new_with_range(1, 10, 1);
-        row.set({title: 'Update interval', subtitle: 'Seconds between updates'});
-        settings.bind('update-interval', row, 'value', Gio.SettingsBindFlags.DEFAULT);
-        group.add(row);
+        group.add(this.#buildSpinRow(settings, 'update-interval', 'Update interval', 'Seconds between updates'));
+        group.add(this.#buildSpinRow(settings, 'average-samples', 'Average over',
+            'Updates averaged to smooth out spikes; 1 for none'));
+        group.add(this.#buildSpinRow(settings, 'switch-back-margin', 'Switch-back margin (%)',
+            'How far below a threshold a value must fall before its colour clears'));
+        group.add(this.#buildPanelBoxRow(settings));
+        group.add(this.#buildSpinRow(settings, 'panel-index', 'Position in top bar',
+            'Order among the other icons in that area; 0 is first'));
         return group;
+    }
+
+    #buildSpinRow(settings, key, title, subtitle) {
+        const range = settings.settings_schema.get_key(key).get_range().recursiveUnpack()[1];
+        const row = Adw.SpinRow.new_with_range(range[0], range[1], 1);
+        row.set({title, subtitle});
+        settings.bind(key, row, 'value', Gio.SettingsBindFlags.DEFAULT);
+        return row;
+    }
+
+    #buildPanelBoxRow(settings) {
+        const row = new Adw.ComboRow({
+            title: 'Top-bar area',
+            model: Gtk.StringList.new(PANEL_BOXES.map(([, label]) => label)),
+            selected: Math.max(PANEL_BOXES.findIndex(([box]) => box === settings.get_string('panel-box')), 0)
+        });
+        row.connect('notify::selected', () => settings.set_string('panel-box', PANEL_BOXES[row.selected][0]));
+        return row;
     }
 
     #buildAboutGroup() {
@@ -172,11 +219,19 @@ class SensorsEditor {
         addAction.connect('activate', (_action, kind) => this.#add(kind.unpack()));
         actions.add_action(addAction);
         window.insert_action_group('sensors', actions);
-        const menu = new Gio.Menu();
-        for (const [kind, {name}] of this.#resources) {
-            const item = Gio.MenuItem.new(name, null);
+        const sections = new Map();
+        for (const [kind, {category, name}] of this.#resources) {
+            // Menu labels treat an underscore as a mnemonic, which would hide it in names such as luks_data.
+            const item = Gio.MenuItem.new(name.replaceAll('_', '__'), null);
             item.set_action_and_target_value('sensors.add', new GLib.Variant('s', kind));
-            menu.append_item(item);
+            if (!sections.has(category)) {
+                sections.set(category, new Gio.Menu());
+            }
+            sections.get(category).append_item(item);
+        }
+        const menu = new Gio.Menu();
+        for (const [category, section] of sections) {
+            menu.append_section(category, section);
         }
         return new Gtk.MenuButton({
             icon_name: 'list-add-symbolic',
@@ -215,9 +270,14 @@ class SensorsEditor {
         row.add_prefix(this.#buildDragHandle(row));
         row.add_controller(this.#buildDropTarget(row));
         row.add_suffix(this.#buildRemoveButton(sensor));
-        if (hasSize(sensor.kind)) {
-            const displayRow = this.#buildDisplayRow(sensor, row);
+        const displayRow = hasDisplayModes(sensor.kind) ? this.#buildDisplayRow(sensor, row) : null;
+        if (displayRow) {
             row.add_row(displayRow);
+        }
+        if (sensorFamily(sensor.kind) === 'rate') {
+            row.add_row(this.#buildUnitRow(sensor));
+        }
+        if (hasDecimals(sensor.kind)) {
             row.add_row(this.#buildDecimalsRow(sensor, displayRow));
         }
         row.add_row(this.#buildThresholdRow(sensor, 'warning', 'Warning (orange)', total, row));
@@ -321,25 +381,47 @@ class SensorsEditor {
         return row;
     }
 
-    #displayModeLabels(sensor) {
-        return DISPLAY_MODES.map(([mode]) => displayModeLabel(sensor.kind, mode, sensor.decimals));
+    #buildUnitRow(sensor) {
+        const row = new Adw.ComboRow({
+            title: 'Units',
+            model: Gtk.StringList.new(RATE_UNITS.map(([, label]) => label)),
+            selected: Math.max(RATE_UNITS.findIndex(([unit]) => unit === sensor.unit), 0)
+        });
+        row.connect('notify::selected', () => {
+            sensor.unit = RATE_UNITS[row.selected][0];
+            this.#save();
+            // The thresholds switch unit too, so rebuild the rows once this signal has finished.
+            const index = this.#sensors.indexOf(sensor);
+            GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+                this.#reload();
+                this.#rows[index].expanded = true;
+                return GLib.SOURCE_REMOVE;
+            });
+        });
+        return row;
     }
 
     #buildDecimalsRow(sensor, displayRow) {
         const row = Adw.SpinRow.new_with_range(0, 2, 1);
         row.set({
             title: 'Decimal places',
-            subtitle: isNetKind(sensor.kind) ? 'For Mbps values' : 'For GB values',
+            subtitle: DECIMALS_SUBTITLES[sensorFamily(sensor.kind)],
             value: sensor.decimals
         });
         row.connect('notify::value', () => {
             sensor.decimals = row.value;
             this.#save();
-            const {selected, model} = displayRow;
-            model.splice(0, model.get_n_items(), this.#displayModeLabels(sensor));
-            displayRow.selected = selected;
+            if (displayRow) {
+                const {selected, model} = displayRow;
+                model.splice(0, model.get_n_items(), this.#displayModeLabels(sensor));
+                displayRow.selected = selected;
+            }
         });
         return row;
+    }
+
+    #displayModeLabels(sensor) {
+        return DISPLAY_MODES.map(([mode]) => displayModeLabel(sensor.kind, mode, sensor.decimals, sensor.unit));
     }
 
     #buildThresholdRow(sensor, key, title, total, expander) {
@@ -377,36 +459,49 @@ class SensorsEditor {
     }
 
     #thresholdViews(sensor, total) {
-        const {kind} = sensor;
         const same = value => value;
-        if (isNetKind(kind)) {
-            // A threshold saved above a since-renegotiated link speed stays visible rather than clamped.
-            const upper = total > 0 ? Math.max(total, sensor.critical) : 100000;
-            const mbps = {unit: 'Mbps', upper, step: 1, digits: 1, toView: same, toStored: same};
-            const percent = {
-                unit: '%',
-                upper: upper / total * 100,
-                step: 1,
-                digits: 1,
-                toView: value => value / total * 100,
-                toStored: value => value / 100 * total
-            };
-            return total > 0 ? [mbps, percent] : [mbps];
-        }
+        const family = sensorFamily(sensor.kind);
+        if (family === 'rate') return this.#rateViews(sensor, total);
+        if (family === 'temperature') return [{unit: '°C', upper: 150, step: 1, digits: 1, toView: same, toStored: same}];
         const percent = {unit: '%', upper: 100, step: 1, digits: 1, toView: same, toStored: same};
         const gb = {
             unit: 'GB',
-            upper: total / GIB,
+            upper: total / GB,
             step: 0.1,
             digits: 2,
-            toView: value => value / 100 * total / GIB,
-            toStored: value => value * GIB / total * 100
+            toView: value => value / 100 * total / GB,
+            toStored: value => value * GB / total * 100
         };
-        return hasSize(kind) && total > 0 ? [percent, gb] : [percent];
+        return family === 'size' && total > 0 ? [percent, gb] : [percent];
     }
 
+    #rateViews(sensor, total) {
+        const [unit, factor] = thresholdUnit(sensor);
+        // A threshold saved above a since-renegotiated link speed stays visible rather than clamped.
+        const upper = total > 0 ? Math.max(total, sensor.critical) : 100000;
+        const isLargeUnit = unit.startsWith('G');
+        const rate = {
+            unit,
+            upper: upper * factor,
+            step: isLargeUnit ? 0.1 : 1,
+            digits: isLargeUnit ? 2 : 1,
+            toView: value => value * factor,
+            toStored: value => value / factor
+        };
+        const percent = {
+            unit: '%',
+            upper: upper / total * 100,
+            step: 1,
+            digits: 1,
+            toView: value => value / total * 100,
+            toStored: value => value / 100 * total
+        };
+        return total > 0 ? [rate, percent] : [rate];
+    }
+
+    // Any value within half a displayed step is what the field shows, however GTK rounded the text.
     #isShownValue(value, stored, digits) {
-        return Math.abs(value - Number(stored.toFixed(digits))) < 1e-9;
+        return Math.abs(value - stored) <= 0.5 * 10 ** -digits + 1e-9;
     }
 
     #buildSpinButton(upper, step, digits) {
@@ -425,9 +520,11 @@ class SensorsEditor {
 
     #updateSummary(sensor, row) {
         const [, mode] = DISPLAY_MODES.find(([value]) => value === displayModeOf(sensor)) ?? DISPLAY_MODES[0];
-        const unit = isNetKind(sensor.kind) ? 'Mbps' : '%';
-        const format = value => `${Number(value.toFixed(1))}${unit}`;
-        row.subtitle = `${mode} · Warning at ${format(sensor.warning)} · Critical at ${format(sensor.critical)}`;
+        const family = sensorFamily(sensor.kind);
+        const [unit, factor] = family === 'rate' ? thresholdUnit(sensor) : [family === 'temperature' ? '°C' : '%', 1];
+        const format = value => `${Number((value * factor).toFixed(2))}${unit}`;
+        const thresholds = `Warning at ${format(sensor.warning)} · Critical at ${format(sensor.critical)}`;
+        row.subtitle = hasDisplayModes(sensor.kind) ? `${mode} · ${thresholds}` : thresholds;
     }
 
     #onSensorsChanged() {

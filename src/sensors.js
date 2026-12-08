@@ -1,5 +1,5 @@
 import GLib from 'gi://GLib';
-import { formatRate, formatUsage, ratio, usageLevel, valueLevel } from './sampler.js';
+import { FIXED_RATE_UNITS, formatRate, formatTemperature, formatUsage, ratio, valueLevel } from './sampler.js';
 
 export const DISPLAY_MODES = [
     ['percent', 'Percentage'],
@@ -8,21 +8,60 @@ export const DISPLAY_MODES = [
     ['both', 'Both']
 ];
 
+export const RATE_UNITS = [
+    ['bits', 'Automatic bits (Kbps to Gbps)'],
+    ['bytes', 'Automatic bytes (KB/s to GB/s)'],
+    ...Object.keys(FIXED_RATE_UNITS).map(unit => [unit, unit])
+];
+
+const FAMILIES = {
+    'cpu': 'percent',
+    'gpu-load': 'percent',
+    'memory': 'size',
+    'swap': 'size',
+    'gpu': 'size',
+    'disk': 'size',
+    'net-down': 'rate',
+    'net-up': 'rate',
+    'disk-read': 'rate',
+    'disk-write': 'rate',
+    'cpu-temp': 'temperature',
+    'gpu-temp': 'temperature'
+};
 const ICONS = {
     'cpu': 'processor-symbolic',
     'memory': 'memory-symbolic',
     'swap': 'swap-symbolic',
     'net-down': 'download-symbolic',
-    'net-up': 'upload-symbolic'
+    'net-up': 'upload-symbolic',
+    'cpu-temp': 'temperature-symbolic',
+    'gpu-temp': 'temperature-symbolic',
+    'gpu-load': 'gauge-symbolic',
+    'disk': 'drive-symbolic',
+    'disk-read': 'drive-read-symbolic',
+    'disk-write': 'drive-write-symbolic'
 };
-const DIRECTIONS = {'net-down': 'Downstream', 'net-up': 'Upstream'};
-const EXAMPLE_USAGE = {used: 31.2 * 1024 ** 3, total: 32 * 1024 ** 3};
+const NAMES = {'cpu': 'CPU', 'memory': 'RAM', 'swap': 'Swap', 'cpu-temp': 'CPU temperature'};
+const LABELS = {
+    'gpu': 'VRAM',
+    'gpu-load': 'GPU load',
+    'gpu-temp': 'GPU temperature',
+    'disk': 'Disk',
+    'disk-read': 'Disk read',
+    'disk-write': 'Disk write',
+    'net-down': 'Downstream',
+    'net-up': 'Upstream'
+};
+const EXAMPLE_USAGE = {used: 31.2e9, total: 32e9};
 const EXAMPLE_RATE = {used: 123, total: 1000};
-const DEFAULT_WARNING = 75;
-const DEFAULT_CRITICAL = 90;
+const EXAMPLE_DISK_RATE = {used: 123, total: 0};
+const EXAMPLE_TEMPERATURE = {used: 62, total: 0};
+const DEFAULT_THRESHOLDS = {percent: [75, 90], size: [75, 90], rate: [75, 90], temperature: [80, 95]};
+const LEVELS = ['normal', 'warning', 'critical'];
 const MAX_DECIMALS = 2;
-const FALLBACK_LINK_SPEED = 1000;
-const NAMES = {cpu: 'CPU', memory: 'RAM', swap: 'Swap'};
+const FALLBACK_RATE_MAXIMUM = 1000;
+const NET_BITS_PER_UNIT = 1e6;
+const DISK_BITS_PER_UNIT = 8e6;
 
 /**
  * Reads the configured sensors in top-bar order, carrying over sensors saved in the earlier format until they are next
@@ -41,18 +80,20 @@ export function loadSensors(settings) {
 }
 
 function normalizeSensor(entry) {
-    const decimals = Number.isInteger(entry.decimals) ? entry.decimals : defaultDecimals(entry.kind);
+    const defaults = createSensor(entry.kind);
+    const decimals = Number.isInteger(entry.decimals) ? entry.decimals : defaults.decimals;
     return {
         kind: entry.kind,
-        display: entry.display ?? 'percent',
-        warning: entry.warning ?? DEFAULT_WARNING,
-        critical: entry.critical ?? DEFAULT_CRITICAL,
-        decimals: Math.min(Math.max(decimals, 0), MAX_DECIMALS)
+        display: entry.display ?? defaults.display,
+        warning: entry.warning ?? defaults.warning,
+        critical: entry.critical ?? defaults.critical,
+        decimals: Math.min(Math.max(decimals, 0), MAX_DECIMALS),
+        unit: RATE_UNITS.some(([unit]) => unit === entry.unit) ? entry.unit : defaults.unit
     };
 }
 
 /**
- * Stores the sensors in top-bar order.
+ * Stores the sensors in top-bar order and clears the earlier format, so it is only ever carried over once.
  *
  * @param {Gio.Settings} settings - The extension settings.
  * @param {Sensor[]} sensors - The sensors to store.
@@ -63,28 +104,31 @@ export function saveSensors(settings, sensors) {
         display: GLib.Variant.new_string(sensor.display),
         warning: GLib.Variant.new_double(sensor.warning),
         critical: GLib.Variant.new_double(sensor.critical),
-        decimals: GLib.Variant.new_uint32(sensor.decimals)
+        decimals: GLib.Variant.new_uint32(sensor.decimals),
+        unit: GLib.Variant.new_string(sensor.unit)
     }));
     settings.set_value('sensor-config', new GLib.Variant('aa{sv}', entries));
     settings.reset('sensors');
 }
 
 /**
- * Creates a sensor with default thresholds: 75% and 90% of the resource, which for network sensors is the link speed
- * in Mbps, or 1000 Mbps when the link speed is unknown.
+ * Creates a sensor with default thresholds: 80 and 95 degrees for temperatures, and otherwise 75% and 90% of the
+ * resource, which for rate sensors is the maximum rate (the link speed for network sensors), or 1000 when it is unknown.
  *
  * @param {string} kind - The resource, such as memory or net-down:enp7s0.
- * @param {number} [linkSpeed] - The link speed in Mbps for network sensors, 0 when unknown.
+ * @param {number} [maximum] - The maximum rate of a rate sensor in its stored unit, 0 when unknown.
  * @returns {Sensor} - The new sensor.
  */
-export function createSensor(kind, linkSpeed = 0) {
-    const scale = isNetKind(kind) ? (linkSpeed || FALLBACK_LINK_SPEED) / 100 : 1;
+export function createSensor(kind, maximum = 0) {
+    const [warning, critical] = DEFAULT_THRESHOLDS[sensorFamily(kind)];
+    const scale = sensorFamily(kind) === 'rate' ? (maximum || FALLBACK_RATE_MAXIMUM) / 100 : 1;
     return {
         kind,
         display: 'percent',
-        warning: DEFAULT_WARNING * scale,
-        critical: DEFAULT_CRITICAL * scale,
-        decimals: defaultDecimals(kind)
+        warning: warning * scale,
+        critical: critical * scale,
+        decimals: defaultDecimals(kind),
+        unit: defaultUnit(kind)
     };
 }
 
@@ -92,26 +136,42 @@ export function createSensor(kind, linkSpeed = 0) {
  * Formats a sensor's reading for the top bar in its display mode.
  *
  * @param {Sensor} sensor - The sensor.
- * @param {Usage} reading - Used and total bytes, or for network sensors the rate and link speed in Mbps.
+ * @param {Usage} reading - The reading.
  * @returns {string} - The label text.
  */
 export function formatSensor(sensor, reading) {
-    const {decimals} = sensor;
-    if (isNetKind(sensor.kind)) return formatRate(reading, sensor.display, decimals);
+    const {kind, decimals} = sensor;
+    const family = sensorFamily(kind);
+    if (family === 'temperature') return formatTemperature(reading.used, decimals);
+    if (family === 'rate') {
+        const bits = isNetKind(kind) ? NET_BITS_PER_UNIT : DISK_BITS_PER_UNIT;
+        return formatRate({used: reading.used * bits, total: reading.total * bits}, sensor.display, decimals, sensor.unit);
+    }
     return formatUsage(reading, displayModeOf(sensor), decimals);
 }
 
 /**
- * Classifies a sensor's reading against its thresholds, which are in Mbps for network sensors and percentages
- * otherwise.
+ * Classifies a sensor's reading against its thresholds. A sensor only drops back from a level once its value falls
+ * below that level's threshold by the switch-back margin, so a value hovering at a threshold does not flicker.
  *
  * @param {Sensor} sensor - The sensor.
- * @param {Usage} reading - Used and total bytes, or for network sensors the rate and link speed in Mbps.
+ * @param {Usage} reading - The reading.
+ * @param {string} [previous] - The level shown before this reading: normal, warning or critical.
+ * @param {number} [margin] - The switch-back margin as a percentage of the threshold.
  * @returns {string} - One of normal, warning or critical.
  */
-export function sensorLevel(sensor, reading) {
-    if (isNetKind(sensor.kind)) return valueLevel(reading.used, sensor.warning, sensor.critical);
-    return usageLevel(ratio(reading), sensor.warning, sensor.critical);
+export function sensorLevel(sensor, reading, previous = 'normal', margin = 0) {
+    const value = thresholdValue(sensor, reading);
+    const level = valueLevel(value, sensor.warning, sensor.critical);
+    if (LEVELS.indexOf(level) >= LEVELS.indexOf(previous)) return level;
+    const factor = 1 - margin / 100;
+    if (previous === 'critical' && value >= sensor.critical * factor) return 'critical';
+    return value >= sensor.warning * factor ? 'warning' : level;
+}
+
+function thresholdValue(sensor, reading) {
+    const family = sensorFamily(sensor.kind);
+    return family === 'rate' || family === 'temperature' ? reading.used : ratio(reading) * 100;
 }
 
 /**
@@ -120,47 +180,94 @@ export function sensorLevel(sensor, reading) {
  * @param {string} kind - The resource, such as memory or net-down:enp7s0.
  * @param {string} mode - One of percent, value, size or both.
  * @param {number} [decimals] - Decimal places for the example, the resource's default when omitted.
+ * @param {string} [unit] - Bits or bytes for rate examples, the resource's default when omitted.
  * @returns {string} - The label for the display mode.
  */
-export function displayModeLabel(kind, mode, decimals = defaultDecimals(kind)) {
+export function displayModeLabel(kind, mode, decimals = defaultDecimals(kind), unit = defaultUnit(kind)) {
     const [, name] = DISPLAY_MODES.find(([value]) => value === mode) ?? DISPLAY_MODES[0];
-    const sensor = {kind, display: mode, decimals};
-    const example = formatSensor(sensor, isNetKind(kind) ? EXAMPLE_RATE : EXAMPLE_USAGE);
-    return `${name}: ${example}`;
+    const sensor = {kind, display: mode, decimals, unit};
+    return `${name}: ${formatSensor(sensor, exampleReading(kind))}`;
 }
 
-function defaultDecimals(kind) {
-    return isNetKind(kind) ? 0 : 1;
+function exampleReading(kind) {
+    const family = sensorFamily(kind);
+    if (family === 'temperature') return EXAMPLE_TEMPERATURE;
+    if (family === 'rate') return isNetKind(kind) ? EXAMPLE_RATE : EXAMPLE_DISK_RATE;
+    return EXAMPLE_USAGE;
 }
 
 /**
- * Returns the display mode a sensor can actually use; CPU has no size, so it is always a percentage.
+ * Returns the display mode a sensor can actually use: percentages for CPU and GPU load, the value for temperatures and
+ * disk rates, and the chosen mode otherwise.
  *
  * @param {Sensor} sensor - The sensor.
  * @returns {string} - One of percent, value, size or both.
  */
 export function displayModeOf(sensor) {
-    return hasSize(sensor.kind) ? sensor.display : 'percent';
+    if (sensorFamily(sensor.kind) === 'percent') return 'percent';
+    return hasDisplayModes(sensor.kind) ? sensor.display : 'value';
 }
 
 /**
- * Tells whether a resource has a size in bytes, so it can be shown and thresholded in GB.
+ * Tells whether a resource can be shown in more than one way, which needs a size or a known maximum rate.
  *
- * @param {string} kind - The resource, such as cpu or gpu:nvidia-0.
- * @returns {boolean} - True for everything except CPU.
+ * @param {string} kind - The resource, such as memory or disk-read:sda.
+ * @returns {boolean} - True for sizes and network rates.
  */
-export function hasSize(kind) {
-    return kind !== 'cpu';
+export function hasDisplayModes(kind) {
+    return sensorFamily(kind) === 'size' || isNetKind(kind);
 }
 
 /**
- * Tells whether a resource is a GPU's VRAM.
+ * Tells whether a resource's values have decimal places to choose, which every resource but a percentage does.
  *
- * @param {string} kind - The resource, such as cpu or gpu:nvidia-0.
+ * @param {string} kind - The resource, such as cpu or cpu-temp.
+ * @returns {boolean} - True for sizes, rates and temperatures.
+ */
+export function hasDecimals(kind) {
+    return sensorFamily(kind) !== 'percent';
+}
+
+/**
+ * Returns the unit a rate sensor's thresholds are shown in, which is its fixed unit, or Mbps or MB/s when it scales
+ * automatically, with the factor that converts the stored thresholds (Mbps for networks, MB/s for disks) into it.
+ *
+ * @param {Sensor} sensor - The rate sensor.
+ * @returns {Array} - The unit, such as Gbps, and the factor from the stored unit to it.
+ */
+export function thresholdUnit(sensor) {
+    const automatic = sensor.unit === 'bytes' ? 'MB/s' : 'Mbps';
+    const unit = FIXED_RATE_UNITS[sensor.unit] ? sensor.unit : automatic;
+    const storedBits = isNetKind(sensor.kind) ? NET_BITS_PER_UNIT : DISK_BITS_PER_UNIT;
+    return [unit, storedBits / FIXED_RATE_UNITS[unit]];
+}
+
+function defaultDecimals(kind) {
+    return sensorFamily(kind) === 'size' ? 1 : 0;
+}
+
+function defaultUnit(kind) {
+    return kindType(kind).startsWith('disk-') ? 'bytes' : 'bits';
+}
+
+/**
+ * Returns the family of a resource, which decides how it is read, shown and thresholded.
+ *
+ * @param {string} kind - The resource, such as cpu or disk:/home.
+ * @returns {string} - One of percent, size, rate or temperature.
+ */
+export function sensorFamily(kind) {
+    return FAMILIES[kindType(kind)] ?? 'size';
+}
+
+/**
+ * Tells whether a resource is read from the GPUs: VRAM, GPU load or GPU temperature.
+ *
+ * @param {string} kind - The resource, such as gpu:nvidia-0 or gpu-temp:nvidia-0.
  * @returns {boolean} - True for GPU resources.
  */
 export function isGpuKind(kind) {
-    return kind.startsWith('gpu:');
+    return ['gpu', 'gpu-load', 'gpu-temp'].includes(kindType(kind));
 }
 
 /**
@@ -170,20 +277,21 @@ export function isGpuKind(kind) {
  * @returns {string} - The icon file name without extension.
  */
 export function sensorIcon(kind) {
-    return ICONS[kind.split(':')[0]] ?? 'gpu-symbolic';
+    return ICONS[kindType(kind)] ?? 'gpu-symbolic';
 }
 
 /**
  * Returns a readable name for a resource, using the GPU model name when it is known.
  *
  * @param {string} kind - The resource, such as cpu or gpu:nvidia-0.
- * @param {Map<string, string>} gpuNames - Detected GPU names keyed by resource kind.
+ * @param {Map<string, string>} gpuNames - Detected GPU names keyed by their VRAM kind, such as gpu:nvidia-0.
  * @returns {string} - The name to show.
  */
 export function sensorName(kind, gpuNames) {
     if (NAMES[kind]) return NAMES[kind];
-    if (isNetKind(kind)) return `${DIRECTIONS[kind.split(':')[0]]} (${netInterface(kind)})`;
-    return `VRAM (${gpuNames.get(kind) ?? kind.slice(4)})`;
+    const target = kindTarget(kind);
+    const label = LABELS[kindType(kind)] ?? 'VRAM';
+    return `${label} (${isGpuKind(kind) ? gpuNames.get(`gpu:${target}`) ?? target : target})`;
 }
 
 /**
@@ -197,20 +305,32 @@ export function isNetKind(kind) {
 }
 
 /**
- * Returns the interface name of a network resource.
+ * Returns what a resource measures after its type: the interface, disk, mount point or GPU identifier.
  *
- * @param {string} kind - The resource, such as net-down:enp7s0.
- * @returns {string} - The interface name, such as enp7s0.
+ * @param {string} kind - The resource, such as net-down:enp7s0 or disk:/home.
+ * @returns {string} - The target, such as enp7s0 or /home.
  */
-export function netInterface(kind) {
+export function kindTarget(kind) {
     return kind.slice(kind.indexOf(':') + 1);
+}
+
+function kindType(kind) {
+    return kind.split(':')[0];
 }
 
 /**
  * @typedef {Object} Sensor
- * @property {string} kind - The resource: cpu, memory, swap, gpu:ID, net-down:INTERFACE or net-up:INTERFACE.
+ * @property {string} kind - The resource: cpu, memory, swap, cpu-temp, gpu:ID, gpu-load:ID, gpu-temp:ID, disk:MOUNT,
+ *     disk-read:DISK, disk-write:DISK, net-down:INTERFACE or net-up:INTERFACE.
  * @property {string} display - One of percent, value, size or both.
- * @property {number} warning - Where the sensor turns orange: a usage percentage, or Mbps for network sensors.
- * @property {number} critical - Where the sensor turns red: a usage percentage, or Mbps for network sensors.
- * @property {number} decimals - Decimal places shown for GB and Mbps values, from 0 to 2.
+ * @property {number} warning - Where the sensor turns orange: a percentage, degrees Celsius, or the stored rate unit.
+ * @property {number} critical - Where the sensor turns red: a percentage, degrees Celsius, or the stored rate unit.
+ * @property {number} decimals - Decimal places shown for sizes, rates and temperatures, from 0 to 2.
+ * @property {string} unit - How a rate sensor shows its rate: bits or bytes scaled automatically, or a fixed unit such as Mbps.
+ */
+
+/**
+ * @typedef {Object} Usage
+ * @property {number} used - Used bytes, a percentage over a total of 100, degrees Celsius, or a rate in the stored unit.
+ * @property {number} total - Total bytes, 100 for percentages, the maximum rate, or 0 when there is no maximum.
  */
