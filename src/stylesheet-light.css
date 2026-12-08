@@ -1,0 +1,10 @@
+@import url("stylesheet.css");
+
+/* Darker warning and critical colours, so values stay readable on the light menu. */
+.resource-monitor-item.warning .resource-monitor-value {
+    color: #9c6e03;
+}
+
+.resource-monitor-item.critical .resource-monitor-value {
+    color: #c01c28;
+}

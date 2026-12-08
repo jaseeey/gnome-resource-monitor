@@ -10,7 +10,6 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {
     cpuUsage,
-    formatUsage,
     netRates,
     readCpuTimes,
     readGpus,
@@ -54,7 +53,8 @@ export default class ResourceMonitorExtension extends Extension {
 }
 
 /**
- * A top-bar button that shows one icon and value per configured sensor and polls the resources on a shared timer.
+ * A top-bar button that shows one icon and value per configured sensor, lists every sensor's full reading in its menu,
+ * and polls the resources on a shared timer.
  */
 class Indicator extends PanelMenu.Button {
 
@@ -70,8 +70,7 @@ class Indicator extends PanelMenu.Button {
     #sensors = [];
     #readings = new Map();
     #gpuNames = new Map();
-    #gpuItems = new Map();
-    #gpuSection;
+    #menuSection;
     #previousCpu = null;
     #previousNet = null;
     #previousNetTime = 0;
@@ -101,8 +100,8 @@ class Indicator extends PanelMenu.Button {
     }
 
     #buildMenu() {
-        this.#gpuSection = new PopupMenu.PopupMenuSection();
-        this.menu.addMenuItem(this.#gpuSection);
+        this.#menuSection = new PopupMenu.PopupMenuSection();
+        this.menu.addMenuItem(this.#menuSection);
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         this.menu.addAction('Open System Monitor', () => this.#openSystemMonitor());
         this.menu.addAction('Preferences', () => this.#extension.openPreferences());
@@ -128,10 +127,14 @@ class Indicator extends PanelMenu.Button {
         for (const {section} of this.#sensors) {
             section.destroy();
         }
+        this.#menuSection.removeAll();
         this.#sensors = loadSensors(this.#settings).map(sensor => {
-            const section = new Section(this.#iconDir.get_child(`${sensorIcon(sensor.kind)}.svg`));
+            const iconFile = this.#iconDir.get_child(`${sensorIcon(sensor.kind)}.svg`);
+            const section = new Section(iconFile);
+            const item = new SensorMenuItem(iconFile);
             this.#box.add_child(section);
-            return {sensor, section};
+            this.#menuSection.addMenuItem(item);
+            return {sensor, section, item};
         });
     }
 
@@ -215,11 +218,8 @@ class Indicator extends PanelMenu.Button {
     }
 
     #storeGpus(gpus) {
-        const kinds = new Set(gpus.map(gpu => `gpu:${gpu.id}`));
-        for (const [kind, item] of this.#gpuItems) {
-            if (!kinds.has(kind)) {
-                item.destroy();
-                this.#gpuItems.delete(kind);
+        for (const kind of this.#readings.keys()) {
+            if (isGpuKind(kind)) {
                 this.#readings.delete(kind);
             }
         }
@@ -227,23 +227,21 @@ class Indicator extends PanelMenu.Button {
             const kind = `gpu:${gpu.id}`;
             this.#readings.set(kind, gpu);
             this.#gpuNames.set(kind, gpu.name);
-            if (!this.#gpuItems.has(kind)) {
-                const item = new PopupMenu.PopupMenuItem(gpu.name, {reactive: false});
-                this.#gpuSection.addMenuItem(item);
-                this.#gpuItems.set(kind, item);
-            }
-            this.#gpuItems.get(kind).label.text = `${gpu.name}: ${formatUsage(gpu, 'both')}`;
         }
     }
 
     #render() {
-        for (const {sensor, section} of this.#sensors) {
+        for (const {sensor, section, item} of this.#sensors) {
             const reading = this.#readings.get(sensor.kind);
+            const name = sensorName(sensor.kind, this.#gpuNames);
+            const level = reading ? sensorLevel(sensor, reading) : 'normal';
             section.visible = Boolean(reading);
             if (reading) {
-                section.setReading(formatSensor(sensor, reading), sensorLevel(sensor, reading));
-                section.accessible_name = sensorName(sensor.kind, this.#gpuNames);
+                section.setReading(formatSensor(sensor, reading), level);
+                section.accessible_name = name;
             }
+            // The menu always shows the full reading, whatever the sensor shows in the top bar.
+            item.setReading(name, reading ? formatSensor({...sensor, display: 'both'}, reading) : 'Unavailable', level);
         }
         this.#placeholder.visible = !this.#sensors.some(({section}) => section.visible);
     }
@@ -287,12 +285,51 @@ class Section extends St.BoxLayout {
      */
     setReading(text, level) {
         this.#label.text = text;
-        for (const name of LEVELS) {
-            if (name === level) {
-                this.add_style_class_name(name);
-            } else {
-                this.remove_style_class_name(name);
-            }
+        setLevelClass(this, level);
+    }
+}
+
+/**
+ * A menu row with a sensor's icon, name and full reading, coloured by its usage level.
+ */
+class SensorMenuItem extends PopupMenu.PopupBaseMenuItem {
+
+    static {
+        GObject.registerClass(this);
+    }
+
+    #name;
+    #value;
+    constructor(iconFile) {
+        super({reactive: false, style_class: 'resource-monitor-item'});
+        this.add_child(new St.Icon({style_class: 'popup-menu-icon', gicon: new Gio.FileIcon({file: iconFile})}));
+        this.#name = new St.Label({x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        this.#value = new St.Label({style_class: 'resource-monitor-value', y_align: Clutter.ActorAlign.CENTER});
+        this.add_child(this.#name);
+        this.add_child(this.#value);
+    }
+
+    /**
+     * Shows the sensor's name and reading and switches the colour to match its usage level.
+     *
+     * @param {string} name - The sensor's name.
+     * @param {string} text - The reading to show.
+     * @param {string} level - One of normal, warning or critical.
+     */
+    setReading(name, text, level) {
+        this.#name.text = name;
+        this.#value.text = text;
+        this.accessible_name = level === 'normal' ? `${name}: ${text}` : `${name}: ${text}, ${level}`;
+        setLevelClass(this, level);
+    }
+}
+
+function setLevelClass(actor, level) {
+    for (const name of LEVELS) {
+        if (name === level) {
+            actor.add_style_class_name(name);
+        } else {
+            actor.remove_style_class_name(name);
         }
     }
 }

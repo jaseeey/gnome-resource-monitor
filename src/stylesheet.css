@@ -19,3 +19,16 @@
 .panel-button .resource-monitor-section.critical {
     color: #ed333b;
 }
+
+.resource-monitor-value {
+    padding-left: 24px;
+    font-feature-settings: "tnum";
+}
+
+.resource-monitor-item.warning .resource-monitor-value {
+    color: #ff7800;
+}
+
+.resource-monitor-item.critical .resource-monitor-value {
+    color: #ed333b;
+}

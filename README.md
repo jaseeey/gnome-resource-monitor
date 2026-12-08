@@ -2,7 +2,7 @@
 
 A GNOME Shell extension that shows CPU, RAM, swap, VRAM and network usage in the top bar, one icon and value per
 resource. Each GPU with dedicated memory can have its own entry. A value turns orange at the warning threshold and red
-at the critical threshold.
+at the critical threshold. Clicking the indicator lists every sensor with its full reading, such as `95% (31.2/32GB)`.
 
 ## Requirements
 
