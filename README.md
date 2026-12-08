@@ -32,6 +32,8 @@ Open the preferences from the extension's menu or the Extensions app.
   The same resource can be added more than once.
 * **Show**: per sensor, a percentage (`95%`), the value (`31.2GB`), value/max (`31.2/32GB`), or both
   (`95% (31.2/32GB)`); CPU is always a percentage
+* **Decimal places**: per sensor, 0 to 2 for GB and Mbps values (1 for GB and 0 for Mbps by default); percentages are
+  whole numbers
 * **Warning / Critical**: per sensor, where it turns orange and red, 75% and 90% by default. Enter either the percentage
   or the GB value; the other follows it, and warning stays at or below critical.
 * **Network thresholds** are set in Mbps, independently for downstream and upstream, and pinned to a percentage of the

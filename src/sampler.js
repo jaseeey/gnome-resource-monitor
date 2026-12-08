@@ -290,19 +290,20 @@ function toMbps(bytes, seconds) {
  *
  * @param {Usage} usage - Used and total bytes.
  * @param {string} mode - One of percent, value, size or both.
+ * @param {number} [decimals] - Decimal places for the GB values; trailing zeros are dropped.
  * @returns {string} - The label text.
  */
-export function formatUsage(usage, mode) {
+export function formatUsage(usage, mode, decimals = 1) {
     const percent = `${Math.round(ratio(usage) * 100)}%`;
-    const size = `${toGB(usage.used)}/${toGB(usage.total)}GB`;
-    if (mode === 'value') return `${toGB(usage.used)}GB`;
+    const size = `${toGB(usage.used, decimals)}/${toGB(usage.total, decimals)}GB`;
+    if (mode === 'value') return `${toGB(usage.used, decimals)}GB`;
     if (mode === 'size') return size;
     if (mode === 'both') return `${percent} (${size})`;
     return percent;
 }
 
-function toGB(bytes) {
-    return Number((bytes / 1024 ** 3).toFixed(1));
+function toGB(bytes, decimals) {
+    return Number((bytes / 1024 ** 3).toFixed(decimals));
 }
 
 /**
@@ -311,19 +312,17 @@ function toGB(bytes) {
  *
  * @param {Usage} rate - The current rate and link speed in Mbps, with a link speed of 0 when it is unknown.
  * @param {string} mode - One of percent, value, size or both.
+ * @param {number} [decimals] - Decimal places for the rate; trailing zeros are dropped.
  * @returns {string} - The label text.
  */
-export function formatRate(rate, mode) {
-    if (rate.total <= 0 || mode === 'value') return `${toRateText(rate.used)}Mbps`;
+export function formatRate(rate, mode, decimals = 0) {
+    const used = Number(rate.used.toFixed(decimals));
+    if (rate.total <= 0 || mode === 'value') return `${used}Mbps`;
     const percent = `${Math.round(ratio(rate) * 100)}%`;
-    const size = `${toRateText(rate.used)}/${rate.total}Mbps`;
+    const size = `${used}/${rate.total}Mbps`;
     if (mode === 'size') return size;
     if (mode === 'both') return `${percent} (${size})`;
     return percent;
-}
-
-function toRateText(mbps) {
-    return mbps < 10 ? Number(mbps.toFixed(1)) : Math.round(mbps);
 }
 
 /**

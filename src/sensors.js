@@ -20,18 +20,35 @@ const EXAMPLE_USAGE = {used: 31.2 * 1024 ** 3, total: 32 * 1024 ** 3};
 const EXAMPLE_RATE = {used: 123, total: 1000};
 const DEFAULT_WARNING = 75;
 const DEFAULT_CRITICAL = 90;
+const MAX_DECIMALS = 2;
 const FALLBACK_LINK_SPEED = 1000;
 const NAMES = {cpu: 'CPU', memory: 'RAM', swap: 'Swap'};
 
 /**
- * Reads the configured sensors in top-bar order.
+ * Reads the configured sensors in top-bar order, carrying over sensors saved in the earlier format until they are next
+ * saved.
  *
  * @param {Gio.Settings} settings - The extension settings.
  * @returns {Sensor[]} - The configured sensors.
  */
 export function loadSensors(settings) {
-    return settings.get_value('sensors').recursiveUnpack()
-        .map(([kind, display, warning, critical]) => ({kind, display, warning, critical}));
+    const isLegacy = settings.get_user_value('sensor-config') === null && settings.get_user_value('sensors') !== null;
+    const entries = isLegacy
+        ? settings.get_value('sensors').recursiveUnpack()
+            .map(([kind, display, warning, critical]) => ({kind, display, warning, critical}))
+        : settings.get_value('sensor-config').recursiveUnpack();
+    return entries.filter(entry => typeof entry.kind === 'string').map(normalizeSensor);
+}
+
+function normalizeSensor(entry) {
+    const decimals = Number.isInteger(entry.decimals) ? entry.decimals : defaultDecimals(entry.kind);
+    return {
+        kind: entry.kind,
+        display: entry.display ?? 'percent',
+        warning: entry.warning ?? DEFAULT_WARNING,
+        critical: entry.critical ?? DEFAULT_CRITICAL,
+        decimals: Math.min(Math.max(decimals, 0), MAX_DECIMALS)
+    };
 }
 
 /**
@@ -41,8 +58,15 @@ export function loadSensors(settings) {
  * @param {Sensor[]} sensors - The sensors to store.
  */
 export function saveSensors(settings, sensors) {
-    const entries = sensors.map(({kind, display, warning, critical}) => [kind, display, warning, critical]);
-    settings.set_value('sensors', new GLib.Variant('a(ssdd)', entries));
+    const entries = sensors.map(sensor => ({
+        kind: GLib.Variant.new_string(sensor.kind),
+        display: GLib.Variant.new_string(sensor.display),
+        warning: GLib.Variant.new_double(sensor.warning),
+        critical: GLib.Variant.new_double(sensor.critical),
+        decimals: GLib.Variant.new_uint32(sensor.decimals)
+    }));
+    settings.set_value('sensor-config', new GLib.Variant('aa{sv}', entries));
+    settings.reset('sensors');
 }
 
 /**
@@ -55,7 +79,13 @@ export function saveSensors(settings, sensors) {
  */
 export function createSensor(kind, linkSpeed = 0) {
     const scale = isNetKind(kind) ? (linkSpeed || FALLBACK_LINK_SPEED) / 100 : 1;
-    return {kind, display: 'percent', warning: DEFAULT_WARNING * scale, critical: DEFAULT_CRITICAL * scale};
+    return {
+        kind,
+        display: 'percent',
+        warning: DEFAULT_WARNING * scale,
+        critical: DEFAULT_CRITICAL * scale,
+        decimals: defaultDecimals(kind)
+    };
 }
 
 /**
@@ -66,7 +96,9 @@ export function createSensor(kind, linkSpeed = 0) {
  * @returns {string} - The label text.
  */
 export function formatSensor(sensor, reading) {
-    return isNetKind(sensor.kind) ? formatRate(reading, sensor.display) : formatUsage(reading, displayModeOf(sensor));
+    const {decimals} = sensor;
+    if (isNetKind(sensor.kind)) return formatRate(reading, sensor.display, decimals);
+    return formatUsage(reading, displayModeOf(sensor), decimals);
 }
 
 /**
@@ -87,12 +119,18 @@ export function sensorLevel(sensor, reading) {
  *
  * @param {string} kind - The resource, such as memory or net-down:enp7s0.
  * @param {string} mode - One of percent, value, size or both.
+ * @param {number} [decimals] - Decimal places for the example, the resource's default when omitted.
  * @returns {string} - The label for the display mode.
  */
-export function displayModeLabel(kind, mode) {
+export function displayModeLabel(kind, mode, decimals = defaultDecimals(kind)) {
     const [, name] = DISPLAY_MODES.find(([value]) => value === mode) ?? DISPLAY_MODES[0];
-    const example = formatSensor({kind, display: mode}, isNetKind(kind) ? EXAMPLE_RATE : EXAMPLE_USAGE);
+    const sensor = {kind, display: mode, decimals};
+    const example = formatSensor(sensor, isNetKind(kind) ? EXAMPLE_RATE : EXAMPLE_USAGE);
     return `${name}: ${example}`;
+}
+
+function defaultDecimals(kind) {
+    return isNetKind(kind) ? 0 : 1;
 }
 
 /**
@@ -174,4 +212,5 @@ export function netInterface(kind) {
  * @property {string} display - One of percent, value, size or both.
  * @property {number} warning - Where the sensor turns orange: a usage percentage, or Mbps for network sensors.
  * @property {number} critical - Where the sensor turns red: a usage percentage, or Mbps for network sensors.
+ * @property {number} decimals - Decimal places shown for GB and Mbps values, from 0 to 2.
  */

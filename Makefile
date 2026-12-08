@@ -4,6 +4,8 @@ BUNDLE = $(UUID).shell-extension.zip
 .PHONY: test pack install clean
 
 test:
+	mkdir -p tests/.schemas
+	glib-compile-schemas --targetdir=tests/.schemas src/schemas
 	gjs -m tests/sampler.test.js
 
 pack:
@@ -13,4 +15,4 @@ install: pack
 	gnome-extensions install --force $(BUNDLE)
 
 clean:
-	rm -f $(BUNDLE)
+	rm -rf $(BUNDLE) tests/.schemas

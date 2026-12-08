@@ -116,7 +116,7 @@ class Indicator extends PanelMenu.Button {
     #onSettingChanged(key) {
         if (key === 'update-interval') {
             this.#restartTimer();
-        } else if (key === 'sensors') {
+        } else if (key === 'sensor-config' || key === 'sensors') {
             this.#buildSections();
             this.#applyNetRates();
             this.#render();

@@ -90,7 +90,7 @@ class SensorsEditor {
         });
         this.#group.set_header_suffix(this.#buildAddButton(window));
         this.#reload();
-        const changedId = settings.connect('changed::sensors', () => this.#onSensorsChanged());
+        const changedId = settings.connect('changed::sensor-config', () => this.#onSensorsChanged());
         const css = new Gtk.CssProvider();
         css.load_from_string(DROP_CSS);
         Gtk.StyleContext.add_provider_for_display(window.get_display(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -160,7 +160,9 @@ class SensorsEditor {
         row.add_controller(this.#buildDropTarget(row));
         row.add_suffix(this.#buildRemoveButton(sensor));
         if (hasSize(sensor.kind)) {
-            row.add_row(this.#buildDisplayRow(sensor, row));
+            const displayRow = this.#buildDisplayRow(sensor, row);
+            row.add_row(displayRow);
+            row.add_row(this.#buildDecimalsRow(sensor, displayRow));
         }
         row.add_row(this.#buildThresholdRow(sensor, 'warning', 'Warning (orange)', total, row));
         row.add_row(this.#buildThresholdRow(sensor, 'critical', 'Critical (red)', total, row));
@@ -252,13 +254,34 @@ class SensorsEditor {
     #buildDisplayRow(sensor, expander) {
         const row = new Adw.ComboRow({
             title: 'Show',
-            model: Gtk.StringList.new(DISPLAY_MODES.map(([mode]) => displayModeLabel(sensor.kind, mode))),
+            model: Gtk.StringList.new(this.#displayModeLabels(sensor)),
             selected: Math.max(DISPLAY_MODES.findIndex(([mode]) => mode === sensor.display), 0)
         });
         row.connect('notify::selected', () => {
             sensor.display = DISPLAY_MODES[row.selected][0];
             this.#save();
             this.#updateSummary(sensor, expander);
+        });
+        return row;
+    }
+
+    #displayModeLabels(sensor) {
+        return DISPLAY_MODES.map(([mode]) => displayModeLabel(sensor.kind, mode, sensor.decimals));
+    }
+
+    #buildDecimalsRow(sensor, displayRow) {
+        const row = Adw.SpinRow.new_with_range(0, 2, 1);
+        row.set({
+            title: 'Decimal places',
+            subtitle: isNetKind(sensor.kind) ? 'For Mbps values' : 'For GB values',
+            value: sensor.decimals
+        });
+        row.connect('notify::value', () => {
+            sensor.decimals = row.value;
+            this.#save();
+            const {selected, model} = displayRow;
+            model.splice(0, model.get_n_items(), this.#displayModeLabels(sensor));
+            displayRow.selected = selected;
         });
         return row;
     }
@@ -334,7 +357,7 @@ class SensorsEditor {
         return new Gtk.SpinButton({
             adjustment: new Gtk.Adjustment({lower: 0, upper, step_increment: step, page_increment: step * 10}),
             digits,
-            width_chars: 5,
+            width_chars: 6,
             valign: Gtk.Align.CENTER
         });
     }

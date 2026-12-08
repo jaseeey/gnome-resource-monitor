@@ -1,3 +1,5 @@
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import {
     cpuUsage,
     formatRate,
@@ -24,7 +26,9 @@ import {
     hasSize,
     isGpuKind,
     isNetKind,
+    loadSensors,
     netInterface,
+    saveSensors,
     sensorIcon,
     sensorLevel,
     sensorName
@@ -63,6 +67,8 @@ check('parseNvidiaCsv skips unsupported rows', parseNvidiaCsv('0, GPU, [N/A], [N
 check('formatUsage percent', formatUsage({used: GIB, total: 4 * GIB}, 'percent'), '25%');
 check('formatUsage value', formatUsage({used: 1.5 * GIB, total: 4 * GIB}, 'value'), '1.5GB');
 check('formatRate value', formatRate({used: 123.4, total: 1000}, 'value'), '123Mbps');
+check('formatUsage honours decimal places', formatUsage({used: 31.237 * GIB, total: 32 * GIB}, 'both', 2), '98% (31.24/32GB)');
+check('formatUsage with no decimal places', formatUsage({used: 31.6 * GIB, total: 32 * GIB}, 'value', 0), '32GB');
 check('formatUsage size', formatUsage({used: 1.5 * GIB, total: 4 * GIB}, 'size'), '1.5/4GB');
 check('formatUsage both', formatUsage({used: GIB, total: 4 * GIB}, 'both'), '25% (1/4GB)');
 check('formatUsage keeps one decimal', formatUsage({used: 31.24 * GIB, total: 32 * GIB}, 'both'), '98% (31.2/32GB)');
@@ -107,13 +113,14 @@ check('netRates is 0 when a counter resets', netRates(
     1
 ).get('eth'), {down: 0, up: 0});
 check('formatRate both', formatRate({used: 123.4, total: 1000}, 'both'), '12% (123/1000Mbps)');
-check('formatRate keeps a decimal below 10 Mbps', formatRate({used: 2.345, total: 1000}, 'size'), '2.3/1000Mbps');
+check('formatRate shows whole Mbps by default', formatRate({used: 2.345, total: 1000}, 'size'), '2/1000Mbps');
+check('formatRate honours decimal places', formatRate({used: 2.345, total: 1000}, 'size', 2), '2.35/1000Mbps');
 check('formatRate shows only the rate without a link speed', formatRate({used: 55, total: 0}, 'both'), '55Mbps');
 check('valueLevel compares in the same unit',
     [valueLevel(500, 750, 900), valueLevel(800, 750, 900), valueLevel(950, 750, 900)],
     ['normal', 'warning', 'critical']);
 check('createSensor scales network thresholds to the link speed', createSensor('net-down:eth', 2500),
-    {kind: 'net-down:eth', display: 'percent', warning: 1875, critical: 2250});
+    {kind: 'net-down:eth', display: 'percent', warning: 1875, critical: 2250, decimals: 0});
 check('createSensor assumes 1000 Mbps without a link speed',
     [createSensor('net-up:wlan', 0).warning, createSensor('memory').critical],
     [750, 90]);
@@ -136,5 +143,23 @@ check('displayModeLabel uses GB for memory',
 check('displayModeLabel uses Mbps for network',
     ['percent', 'value', 'size', 'both'].map(mode => displayModeLabel('net-down:eth', mode)),
     ['Percentage: 12%', 'Value: 123Mbps', 'Value/max: 123/1000Mbps', 'Both: 12% (123/1000Mbps)']);
+check('displayModeLabel uses the given decimals', displayModeLabel('memory', 'value', 2), 'Value: 31.2GB');
+check('displayModeLabel rounds to whole GB', displayModeLabel('memory', 'value', 0), 'Value: 31GB');
+const schemaSource = Gio.SettingsSchemaSource.new_from_directory('tests/.schemas', null, false);
+const schema = schemaSource.lookup('org.gnome.shell.extensions.resource-monitor', false);
+const newSettings = () => new Gio.Settings({settings_schema: schema, backend: Gio.memory_settings_backend_new()});
+check('loadSensors reads the defaults', loadSensors(newSettings()).map(sensor => [sensor.kind, sensor.decimals]),
+    [['cpu', 0], ['memory', 1], ['swap', 1]]);
+const legacy = newSettings();
+legacy.set_value('sensors', new GLib.Variant('a(ssdd)', [['net-up:eth', 'value', 100, 200]]));
+check('loadSensors carries over the earlier format', loadSensors(legacy),
+    [{kind: 'net-up:eth', display: 'value', warning: 100, critical: 200, decimals: 0}]);
+const roundTrip = newSettings();
+const saved = [{kind: 'gpu:nvidia-0', display: 'both', warning: 80, critical: 93.5, decimals: 2}];
+saveSensors(roundTrip, saved);
+check('saveSensors round-trips through loadSensors', loadSensors(roundTrip), saved);
+saveSensors(legacy, loadSensors(legacy));
+check('saving replaces the earlier format', legacy.get_user_value('sensor-config') !== null, true);
+check('saving clears the earlier format', legacy.get_user_value('sensors'), null);
 print(failures ? `${failures} failed` : 'all passed');
 imports.system.exit(failures ? 1 : 0);

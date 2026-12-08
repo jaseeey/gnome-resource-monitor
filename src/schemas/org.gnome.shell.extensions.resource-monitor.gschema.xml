@@ -1,14 +1,23 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <schemalist>
     <schema id="org.gnome.shell.extensions.resource-monitor" path="/org/gnome/shell/extensions/resource-monitor/">
-        <key name="sensors" type="a(ssdd)">
-            <default>[('cpu', 'percent', 75.0, 90.0), ('memory', 'percent', 75.0, 90.0), ('swap', 'percent', 75.0, 90.0)]</default>
+        <key name="sensor-config" type="aa{sv}">
+            <default>[
+                {'kind': &lt;'cpu'&gt;, 'display': &lt;'percent'&gt;, 'warning': &lt;75.0&gt;, 'critical': &lt;90.0&gt;, 'decimals': &lt;uint32 0&gt;},
+                {'kind': &lt;'memory'&gt;, 'display': &lt;'percent'&gt;, 'warning': &lt;75.0&gt;, 'critical': &lt;90.0&gt;, 'decimals': &lt;uint32 1&gt;},
+                {'kind': &lt;'swap'&gt;, 'display': &lt;'percent'&gt;, 'warning': &lt;75.0&gt;, 'critical': &lt;90.0&gt;, 'decimals': &lt;uint32 1&gt;}
+            ]</default>
             <summary>Sensors shown in the top bar, in order</summary>
             <description>
-                Each entry is the resource (cpu, memory, swap, gpu:ID, net-down:INTERFACE or net-up:INTERFACE), the display
-                mode (percent, value, size or both), and the warning and critical thresholds: usage percentages, or Mbps for
-                network sensors.
+                Each entry has the resource as kind (cpu, memory, swap, gpu:ID, net-down:INTERFACE or net-up:INTERFACE),
+                the display mode (percent, value, size or both), the warning and critical thresholds (usage percentages,
+                or Mbps for network sensors), and the decimal places shown for GB and Mbps values.
             </description>
+        </key>
+        <key name="sensors" type="a(ssdd)">
+            <default>[]</default>
+            <summary>Deprecated: sensors in the earlier format</summary>
+            <description>Read once to carry earlier settings over to sensor-config, which replaces it.</description>
         </key>
         <key name="update-interval" type="u">
             <range min="1" max="10"/>
