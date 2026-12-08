@@ -268,7 +268,7 @@ class SensorsEditor {
         const [, mode] = DISPLAY_MODES.find(([value]) => value === displayModeOf(sensor)) ?? DISPLAY_MODES[0];
         const unit = isNetKind(sensor.kind) ? 'Mbps' : '%';
         const format = value => `${Number(value.toFixed(1))}${unit}`;
-        row.subtitle = `${mode} · orange at ${format(sensor.warning)} · red at ${format(sensor.critical)}`;
+        row.subtitle = `${mode} · Warning at ${format(sensor.warning)} · Critical at ${format(sensor.critical)}`;
     }
 
     #onSensorsChanged() {
