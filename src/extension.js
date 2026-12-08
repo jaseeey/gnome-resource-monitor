@@ -8,8 +8,26 @@ import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import { cpuUsage, formatUsage, ratio, readCpuTimes, readGpus, readMemory, usageLevel } from './sampler.js';
-import { displayModeOf, isGpuKind, loadSensors, sensorIcon, sensorName } from './sensors.js';
+import {
+    cpuUsage,
+    formatUsage,
+    netRates,
+    readCpuTimes,
+    readGpus,
+    readLinkSpeed,
+    readMemory,
+    readNetCounters
+} from './sampler.js';
+import {
+    formatSensor,
+    isGpuKind,
+    isNetKind,
+    loadSensors,
+    netInterface,
+    sensorIcon,
+    sensorLevel,
+    sensorName
+} from './sensors.js';
 
 const LEVELS = ['warning', 'critical'];
 
@@ -55,6 +73,9 @@ class Indicator extends PanelMenu.Button {
     #gpuItems = new Map();
     #gpuSection;
     #previousCpu = null;
+    #previousNet = null;
+    #previousNetTime = 0;
+    #netRates = new Map();
     #timerId = 0;
     #cancellable = new Gio.Cancellable();
     #isReadingGpus = false;
@@ -97,6 +118,7 @@ class Indicator extends PanelMenu.Button {
             this.#restartTimer();
         } else if (key === 'sensors') {
             this.#buildSections();
+            this.#applyNetRates();
             this.#render();
             this.#updateGpusIfNeeded();
         }
@@ -130,8 +152,36 @@ class Indicator extends PanelMenu.Button {
         this.#readings.set('cpu', {used: cpu, total: 1});
         this.#readings.set('memory', memory);
         this.#readings.set('swap', swap);
+        this.#updateNetwork();
         this.#render();
         this.#updateGpusIfNeeded();
+    }
+
+    #updateNetwork() {
+        const now = GLib.get_monotonic_time();
+        const counters = readNetCounters();
+        this.#netRates = netRates(this.#previousNet, counters, (now - this.#previousNetTime) / GLib.USEC_PER_SEC);
+        this.#previousNet = counters;
+        this.#previousNetTime = now;
+        this.#applyNetRates();
+    }
+
+    #applyNetRates() {
+        for (const {sensor} of this.#sensors) {
+            if (isNetKind(sensor.kind)) {
+                const name = netInterface(sensor.kind);
+                this.#setNetReading(sensor.kind, this.#netRates.get(name), name);
+            }
+        }
+    }
+
+    #setNetReading(kind, rate, name) {
+        if (!rate) {
+            this.#readings.delete(kind);
+            return;
+        }
+        const used = kind.startsWith('net-down:') ? rate.down : rate.up;
+        this.#readings.set(kind, {used, total: readLinkSpeed(name)});
     }
 
     #updateGpusIfNeeded() {
@@ -191,8 +241,7 @@ class Indicator extends PanelMenu.Button {
             const reading = this.#readings.get(sensor.kind);
             section.visible = Boolean(reading);
             if (reading) {
-                const level = usageLevel(ratio(reading), sensor.warning, sensor.critical);
-                section.setReading(formatUsage(reading, displayModeOf(sensor)), level);
+                section.setReading(formatSensor(sensor, reading), sensorLevel(sensor, reading));
                 section.accessible_name = sensorName(sensor.kind, this.#gpuNames);
             }
         }

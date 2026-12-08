@@ -5,8 +5,9 @@
             <default>[('cpu', 'percent', 75.0, 90.0), ('memory', 'percent', 75.0, 90.0), ('swap', 'percent', 75.0, 90.0)]</default>
             <summary>Sensors shown in the top bar, in order</summary>
             <description>
-                Each entry is the resource (cpu, memory, swap or gpu:ID), the display mode (percent, size or both), and
-                the warning and critical thresholds as usage percentages.
+                Each entry is the resource (cpu, memory, swap, gpu:ID, net-down:INTERFACE or net-up:INTERFACE), the display
+                mode (percent, size or both), and the warning and critical thresholds: usage percentages, or Mbps for
+                network sensors.
             </description>
         </key>
         <key name="update-interval" type="u">

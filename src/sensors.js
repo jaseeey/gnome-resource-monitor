@@ -1,14 +1,23 @@
 import GLib from 'gi://GLib';
+import { formatRate, formatUsage, ratio, usageLevel, valueLevel } from './sampler.js';
 
 export const DISPLAY_MODES = [
     ['percent', 'Percentage'],
-    ['size', 'Used/total (31.2/32GB)'],
-    ['both', 'Both (95% (31.2/32GB))']
+    ['size', 'Value/max (31.2/32GB)'],
+    ['both', 'Percentage (value/max)']
 ];
-export const DEFAULT_WARNING = 75;
-export const DEFAULT_CRITICAL = 90;
 
-const ICONS = {cpu: 'processor-symbolic', memory: 'memory-symbolic', swap: 'swap-symbolic'};
+const ICONS = {
+    'cpu': 'processor-symbolic',
+    'memory': 'memory-symbolic',
+    'swap': 'swap-symbolic',
+    'net-down': 'download-symbolic',
+    'net-up': 'upload-symbolic'
+};
+const DIRECTIONS = {'net-down': 'download', 'net-up': 'upload'};
+const DEFAULT_WARNING = 75;
+const DEFAULT_CRITICAL = 90;
+const FALLBACK_LINK_SPEED = 1000;
 const NAMES = {cpu: 'CPU', memory: 'RAM', swap: 'Swap'};
 
 /**
@@ -31,6 +40,43 @@ export function loadSensors(settings) {
 export function saveSensors(settings, sensors) {
     const entries = sensors.map(({kind, display, warning, critical}) => [kind, display, warning, critical]);
     settings.set_value('sensors', new GLib.Variant('a(ssdd)', entries));
+}
+
+/**
+ * Creates a sensor with default thresholds: 75% and 90% of the resource, which for network sensors is the link speed
+ * in Mbps, or 1000 Mbps when the link speed is unknown.
+ *
+ * @param {string} kind - The resource, such as memory or net-down:enp7s0.
+ * @param {number} [linkSpeed] - The link speed in Mbps for network sensors, 0 when unknown.
+ * @returns {Sensor} - The new sensor.
+ */
+export function createSensor(kind, linkSpeed = 0) {
+    const scale = isNetKind(kind) ? (linkSpeed || FALLBACK_LINK_SPEED) / 100 : 1;
+    return {kind, display: 'percent', warning: DEFAULT_WARNING * scale, critical: DEFAULT_CRITICAL * scale};
+}
+
+/**
+ * Formats a sensor's reading for the top bar in its display mode.
+ *
+ * @param {Sensor} sensor - The sensor.
+ * @param {Usage} reading - Used and total bytes, or for network sensors the rate and link speed in Mbps.
+ * @returns {string} - The label text.
+ */
+export function formatSensor(sensor, reading) {
+    return isNetKind(sensor.kind) ? formatRate(reading, sensor.display) : formatUsage(reading, displayModeOf(sensor));
+}
+
+/**
+ * Classifies a sensor's reading against its thresholds, which are in Mbps for network sensors and percentages
+ * otherwise.
+ *
+ * @param {Sensor} sensor - The sensor.
+ * @param {Usage} reading - Used and total bytes, or for network sensors the rate and link speed in Mbps.
+ * @returns {string} - One of normal, warning or critical.
+ */
+export function sensorLevel(sensor, reading) {
+    if (isNetKind(sensor.kind)) return valueLevel(reading.used, sensor.warning, sensor.critical);
+    return usageLevel(ratio(reading), sensor.warning, sensor.critical);
 }
 
 /**
@@ -70,7 +116,7 @@ export function isGpuKind(kind) {
  * @returns {string} - The icon file name without extension.
  */
 export function sensorIcon(kind) {
-    return ICONS[kind] ?? 'gpu-symbolic';
+    return ICONS[kind.split(':')[0]] ?? 'gpu-symbolic';
 }
 
 /**
@@ -82,13 +128,34 @@ export function sensorIcon(kind) {
  */
 export function sensorName(kind, gpuNames) {
     if (NAMES[kind]) return NAMES[kind];
+    if (isNetKind(kind)) return `${netInterface(kind)} ${DIRECTIONS[kind.split(':')[0]]}`;
     return `${gpuNames.get(kind) ?? kind.slice(4)} VRAM`;
 }
 
 /**
+ * Tells whether a resource is a network interface's download or upload rate.
+ *
+ * @param {string} kind - The resource, such as net-down:enp7s0.
+ * @returns {boolean} - True for network resources.
+ */
+export function isNetKind(kind) {
+    return kind.startsWith('net-');
+}
+
+/**
+ * Returns the interface name of a network resource.
+ *
+ * @param {string} kind - The resource, such as net-down:enp7s0.
+ * @returns {string} - The interface name, such as enp7s0.
+ */
+export function netInterface(kind) {
+    return kind.slice(kind.indexOf(':') + 1);
+}
+
+/**
  * @typedef {Object} Sensor
- * @property {string} kind - The resource: cpu, memory, swap or gpu:ID.
+ * @property {string} kind - The resource: cpu, memory, swap, gpu:ID, net-down:INTERFACE or net-up:INTERFACE.
  * @property {string} display - One of percent, size or both.
- * @property {number} warning - Usage percentage at which the sensor turns orange.
- * @property {number} critical - Usage percentage at which the sensor turns red.
+ * @property {number} warning - Where the sensor turns orange: a usage percentage, or Mbps for network sensors.
+ * @property {number} critical - Where the sensor turns red: a usage percentage, or Mbps for network sensors.
  */

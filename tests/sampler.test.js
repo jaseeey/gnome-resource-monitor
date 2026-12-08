@@ -1,16 +1,33 @@
 import {
     cpuUsage,
+    formatRate,
     formatUsage,
+    listNetworkInterfaces,
+    netRates,
     parseCpuTimes,
     parseMeminfo,
+    parseNetDev,
     parseNvidiaCsv,
     ratio,
     readAmdGpus,
     readCpuTimes,
     readMemory,
-    usageLevel
+    readNetCounters,
+    usageLevel,
+    valueLevel
 } from '../src/sampler.js';
-import { displayModeOf, hasSize, isGpuKind, sensorIcon, sensorName } from '../src/sensors.js';
+import {
+    createSensor,
+    displayModeOf,
+    formatSensor,
+    hasSize,
+    isGpuKind,
+    isNetKind,
+    netInterface,
+    sensorIcon,
+    sensorLevel,
+    sensorName
+} from '../src/sensors.js';
 
 const GIB = 1024 ** 3;
 let failures = 0;
@@ -63,10 +80,51 @@ check('readAmdGpus throws for a missing directory', (() => {
 })(), 'threw');
 check('displayModeOf forces percent for CPU', displayModeOf({kind: 'cpu', display: 'both'}), 'percent');
 check('displayModeOf keeps the mode for VRAM', displayModeOf({kind: 'gpu:nvidia-0', display: 'both'}), 'both');
-check('hasSize is false only for CPU', [hasSize('cpu'), hasSize('memory'), hasSize('gpu:amd-card1')], [false, true, true]);
+check('hasSize is false only for CPU',
+    [hasSize('cpu'), hasSize('memory'), hasSize('gpu:amd-card1')], [false, true, true]);
 check('isGpuKind', [isGpuKind('gpu:nvidia-0'), isGpuKind('swap')], [true, false]);
 check('sensorIcon', [sensorIcon('cpu'), sensorIcon('gpu:nvidia-0')], ['processor-symbolic', 'gpu-symbolic']);
 check('sensorName uses the GPU model', sensorName('gpu:nvidia-0', new Map([['gpu:nvidia-0', 'RTX']])), 'RTX VRAM');
 check('sensorName falls back to the GPU id', sensorName('gpu:nvidia-1', new Map()), 'nvidia-1 VRAM');
+const NET_DEV = 'Inter-|   Receive |  Transmit\n face |bytes packets|bytes\n'
+    + '    lo: 100 1 0 0 0 0 0 0 100 1 0 0 0 0 0 0\n'
+    + 'enp7s0: 5000 4 0 0 0 0 0 3 1000 1 0 0 0 0 0 0\n';
+check('parseNetDev reads rx and tx bytes',
+    [...parseNetDev(NET_DEV)], [['lo', {rx: 100, tx: 100}], ['enp7s0', {rx: 5000, tx: 1000}]]);
+check('netRates converts bytes per second to Mbps', netRates(
+    new Map([['eth', {rx: 0, tx: 0}]]),
+    new Map([['eth', {rx: 25e6, tx: 125e3}]]),
+    2
+).get('eth'), {down: 100, up: 0.5});
+check('netRates is 0 without a previous sample',
+    netRates(null, new Map([['eth', {rx: 9, tx: 9}]]), 2).get('eth'), {down: 0, up: 0});
+check('netRates is 0 when a counter resets', netRates(
+    new Map([['eth', {rx: 500, tx: 500}]]),
+    new Map([['eth', {rx: 100, tx: 100}]]),
+    1
+).get('eth'), {down: 0, up: 0});
+check('formatRate both', formatRate({used: 123.4, total: 1000}, 'both'), '12% (123/1000Mbps)');
+check('formatRate keeps a decimal below 10 Mbps', formatRate({used: 2.345, total: 1000}, 'size'), '2.3/1000Mbps');
+check('formatRate shows only the rate without a link speed', formatRate({used: 55, total: 0}, 'both'), '55Mbps');
+check('valueLevel compares in the same unit',
+    [valueLevel(500, 750, 900), valueLevel(800, 750, 900), valueLevel(950, 750, 900)],
+    ['normal', 'warning', 'critical']);
+check('createSensor scales network thresholds to the link speed', createSensor('net-down:eth', 2500),
+    {kind: 'net-down:eth', display: 'percent', warning: 1875, critical: 2250});
+check('createSensor assumes 1000 Mbps without a link speed',
+    [createSensor('net-up:wlan', 0).warning, createSensor('memory').critical],
+    [750, 90]);
+check('sensorLevel uses Mbps for network sensors',
+    sensorLevel({kind: 'net-up:eth', warning: 100, critical: 200}, {used: 150, total: 1000}),
+    'warning');
+check('formatSensor formats network rates',
+    formatSensor({kind: 'net-down:eth', display: 'size'}, {used: 40, total: 1000}), '40/1000Mbps');
+check('network kind helpers',
+    [isNetKind('net-up:eth'), netInterface('net-up:eth'), sensorName('net-down:eth', new Map())],
+    [true, 'eth', 'eth download']);
+check('network icons',
+    [sensorIcon('net-down:eth'), sensorIcon('net-up:eth')], ['download-symbolic', 'upload-symbolic']);
+check('listNetworkInterfaces skips loopback', listNetworkInterfaces().includes('lo'), false);
+check('readNetCounters reads loopback', readNetCounters().has('lo'), true);
 print(failures ? `${failures} failed` : 'all passed');
 imports.system.exit(failures ? 1 : 0);

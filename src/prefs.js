@@ -3,13 +3,13 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
-import { readGpus, readMemory } from './sampler.js';
+import { listNetworkInterfaces, readGpus, readLinkSpeed, readMemory } from './sampler.js';
 import {
-    DEFAULT_CRITICAL,
-    DEFAULT_WARNING,
+    createSensor,
     DISPLAY_MODES,
     displayModeOf,
     hasSize,
+    isNetKind,
     loadSensors,
     saveSensors,
     sensorName
@@ -41,8 +41,12 @@ export default class ResourceMonitorPreferences extends ExtensionPreferences {
         const {memory, swap} = readMemory();
         const {gpus} = await readGpus(null);
         const gpuNames = new Map(gpus.map(gpu => [`gpu:${gpu.id}`, gpu.name]));
+        const networks = listNetworkInterfaces().flatMap(name => {
+            const speed = readLinkSpeed(name);
+            return [[`net-down:${name}`, speed], [`net-up:${name}`, speed]];
+        });
         const totals = [['cpu', 0], ['memory', memory.total], ['swap', swap.total]]
-            .concat(gpus.map(gpu => [`gpu:${gpu.id}`, gpu.total]));
+            .concat(gpus.map(gpu => [`gpu:${gpu.id}`, gpu.total]), networks);
         return new Map(totals.map(([kind, total]) => [kind, {name: sensorName(kind, gpuNames), total}]));
     }
 
@@ -58,7 +62,7 @@ export default class ResourceMonitorPreferences extends ExtensionPreferences {
 
 /**
  * Edits the list of sensors: adding and removing them, their display mode, and their warning and critical thresholds,
- * which can be set as a percentage or in GB with the two kept in step.
+ * which can be set as a percentage or in the resource's unit (GB, or Mbps of the link speed) with the two kept in step.
  */
 class SensorsEditor {
 
@@ -117,7 +121,7 @@ class SensorsEditor {
     }
 
     #add(kind) {
-        this.#sensors.push({kind, display: 'percent', warning: DEFAULT_WARNING, critical: DEFAULT_CRITICAL});
+        this.#sensors.push(createSensor(kind, this.#resources.get(kind)?.total ?? 0));
         this.#save();
         this.#reload();
         this.#rows.at(-1).expanded = true;
@@ -180,18 +184,17 @@ class SensorsEditor {
 
     #buildThresholdRow(sensor, key, title, total, expander) {
         const row = new Adw.ActionRow({title});
-        const percent = this.#buildSpinButton(100, 1, 1);
-        row.add_suffix(percent);
-        row.add_suffix(new Gtk.Label({label: '%', css_classes: ['dim-label']}));
-        const gib = total > 0 ? this.#buildSpinButton(total / GIB, 0.1, 2) : null;
-        if (gib) {
-            row.add_suffix(gib);
-            row.add_suffix(new Gtk.Label({label: 'GB', css_classes: ['dim-label']}));
-        }
+        const views = this.#thresholdViews(sensor, total).map(view => {
+            const spin = this.#buildSpinButton(view.upper, view.step, view.digits);
+            row.add_suffix(spin);
+            row.add_suffix(new Gtk.Label({label: view.unit, css_classes: ['dim-label']}));
+            return {...view, spin};
+        });
         const showValue = value => {
             this.#isSyncing = true;
-            percent.value = value;
-            gib?.set_value(value / 100 * total / GIB);
+            for (const {spin, toView} of views) {
+                spin.value = toView(value);
+            }
             this.#isSyncing = false;
         };
         const setValue = value => {
@@ -203,17 +206,43 @@ class SensorsEditor {
         };
         showValue(sensor[key]);
         // Re-parsing the rounded text on focus-out reports the displayed value; ignore it so the pinned value does not drift.
-        percent.connect('value-changed', () => {
-            if (!this.#isSyncing && !this.#isShownValue(percent.value, sensor[key], 1)) {
-                setValue(percent.value);
-            }
-        });
-        gib?.connect('value-changed', () => {
-            if (!this.#isSyncing && !this.#isShownValue(gib.value, sensor[key] / 100 * total / GIB, 2)) {
-                setValue(gib.value * GIB / total * 100);
-            }
-        });
+        for (const {spin, toView, toStored, digits} of views) {
+            spin.connect('value-changed', () => {
+                if (!this.#isSyncing && !this.#isShownValue(spin.value, toView(sensor[key]), digits)) {
+                    setValue(toStored(spin.value));
+                }
+            });
+        }
         return row;
+    }
+
+    #thresholdViews(sensor, total) {
+        const {kind} = sensor;
+        const same = value => value;
+        if (isNetKind(kind)) {
+            // A threshold saved above a since-renegotiated link speed stays visible rather than clamped.
+            const upper = total > 0 ? Math.max(total, sensor.critical) : 100000;
+            const mbps = {unit: 'Mbps', upper, step: 1, digits: 1, toView: same, toStored: same};
+            const percent = {
+                unit: '%',
+                upper: upper / total * 100,
+                step: 1,
+                digits: 1,
+                toView: value => value / total * 100,
+                toStored: value => value / 100 * total
+            };
+            return total > 0 ? [mbps, percent] : [mbps];
+        }
+        const percent = {unit: '%', upper: 100, step: 1, digits: 1, toView: same, toStored: same};
+        const gb = {
+            unit: 'GB',
+            upper: total / GIB,
+            step: 0.1,
+            digits: 2,
+            toView: value => value / 100 * total / GIB,
+            toStored: value => value * GIB / total * 100
+        };
+        return hasSize(kind) && total > 0 ? [percent, gb] : [percent];
     }
 
     #isShownValue(value, stored, digits) {
@@ -236,12 +265,9 @@ class SensorsEditor {
 
     #updateSummary(sensor, row) {
         const [, mode] = DISPLAY_MODES.find(([value]) => value === displayModeOf(sensor)) ?? DISPLAY_MODES[0];
-        const {warning, critical} = sensor;
-        row.subtitle = `${mode} · orange at ${this.#formatPercent(warning)} · red at ${this.#formatPercent(critical)}`;
-    }
-
-    #formatPercent(value) {
-        return `${Number(value.toFixed(1))}%`;
+        const unit = isNetKind(sensor.kind) ? 'Mbps' : '%';
+        const format = value => `${Number(value.toFixed(1))}${unit}`;
+        row.subtitle = `${mode} · orange at ${format(sensor.warning)} · red at ${format(sensor.critical)}`;
     }
 
     #onSensorsChanged() {

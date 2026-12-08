@@ -133,16 +133,9 @@ export function readAmdGpus(drmPath = '/sys/class/drm') {
 }
 
 function listCards(drmPath) {
-    const cards = [];
-    const enumerator = Gio.File.new_for_path(drmPath)
-        .enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
-    for (let info = enumerator.next_file(null); info; info = enumerator.next_file(null)) {
-        if (/^card\d+$/.test(info.get_name())) {
-            cards.push(info.get_name());
-        }
-    }
-    enumerator.close(null);
-    return cards.sort((a, b) => Number(a.slice(4)) - Number(b.slice(4)));
+    return listNames(drmPath)
+        .filter(name => /^card\d+$/.test(name))
+        .sort((a, b) => Number(a.slice(4)) - Number(b.slice(4)));
 }
 
 function readOptionalText(path) {
@@ -216,6 +209,81 @@ export function parseNvidiaCsv(text) {
 }
 
 /**
+ * Lists the physical network interfaces, leaving out loopback, bridges, VPNs and container interfaces.
+ *
+ * @param {string} [netPath] - The network class directory to scan.
+ * @returns {string[]} - Interface names in alphabetical order.
+ */
+export function listNetworkInterfaces(netPath = '/sys/class/net') {
+    return listNames(netPath)
+        .filter(name => GLib.file_test(`${netPath}/${name}/device`, GLib.FileTest.EXISTS))
+        .sort();
+}
+
+/**
+ * Reads an interface's negotiated link speed, which Wi-Fi and disconnected interfaces do not report.
+ *
+ * @param {string} name - The interface name.
+ * @param {string} [netPath] - The network class directory.
+ * @returns {number} - The link speed in Mbps, or 0 when it is unknown.
+ */
+export function readLinkSpeed(name, netPath = '/sys/class/net') {
+    const speed = Number(readOptionalText(`${netPath}/${name}/speed`));
+    return speed > 0 ? speed : 0;
+}
+
+/**
+ * Reads the received and transmitted byte counters of every interface from /proc/net/dev.
+ *
+ * @returns {Map<string, NetCounters>} - Counters keyed by interface name.
+ */
+export function readNetCounters() {
+    return parseNetDev(readText('/proc/net/dev'));
+}
+
+/**
+ * Parses /proc/net/dev into received and transmitted byte counters per interface.
+ *
+ * @param {string} text - The contents of /proc/net/dev.
+ * @returns {Map<string, NetCounters>} - Counters keyed by interface name.
+ */
+export function parseNetDev(text) {
+    const counters = new Map();
+    for (const line of text.split('\n').slice(2)) {
+        const [name, values] = line.split(':');
+        if (values) {
+            const fields = values.trim().split(/\s+/).map(Number);
+            counters.set(name.trim(), {rx: fields[0], tx: fields[8]});
+        }
+    }
+    return counters;
+}
+
+/**
+ * Computes download and upload rates between two counter samples, reporting 0 when a counter went backwards.
+ *
+ * @param {Map<string, NetCounters>|null} previous - The previous sample, or null when there is none yet.
+ * @param {Map<string, NetCounters>} current - The current sample.
+ * @param {number} seconds - Seconds between the two samples.
+ * @returns {Map<string, {down: number, up: number}>} - Rates in Mbps keyed by interface name.
+ */
+export function netRates(previous, current, seconds) {
+    const rates = new Map();
+    for (const [name, {rx, tx}] of current) {
+        const before = previous?.get(name);
+        rates.set(name, {
+            down: before && seconds > 0 ? toMbps(rx - before.rx, seconds) : 0,
+            up: before && seconds > 0 ? toMbps(tx - before.tx, seconds) : 0
+        });
+    }
+    return rates;
+}
+
+function toMbps(bytes, seconds) {
+    return Math.max(bytes, 0) * 8 / seconds / 1e6;
+}
+
+/**
  * Formats a usage reading for the top bar as a percentage, used and total size, or both, such as 95% (31.2/32GB).
  * Sizes are counted in units of 1024^3 bytes, the way most system monitors report GB.
  *
@@ -233,6 +301,27 @@ export function formatUsage(usage, mode) {
 
 function toGB(bytes) {
     return Number((bytes / 1024 ** 3).toFixed(1));
+}
+
+/**
+ * Formats a network rate for the top bar, such as 12% (123/1000Mbps). Without a known link speed it shows only the
+ * rate, such as 123Mbps.
+ *
+ * @param {Usage} rate - The current rate and link speed in Mbps, with a link speed of 0 when it is unknown.
+ * @param {string} mode - One of percent, size or both.
+ * @returns {string} - The label text.
+ */
+export function formatRate(rate, mode) {
+    if (rate.total <= 0) return `${toRateText(rate.used)}Mbps`;
+    const percent = `${Math.round(ratio(rate) * 100)}%`;
+    const size = `${toRateText(rate.used)}/${rate.total}Mbps`;
+    if (mode === 'size') return size;
+    if (mode === 'both') return `${percent} (${size})`;
+    return percent;
+}
+
+function toRateText(mbps) {
+    return mbps < 10 ? Number(mbps.toFixed(1)) : Math.round(mbps);
 }
 
 /**
@@ -254,10 +343,31 @@ export function ratio(usage) {
  * @returns {string} - One of normal, warning or critical.
  */
 export function usageLevel(fraction, warning, critical) {
-    const percent = fraction * 100;
-    if (percent >= critical) return 'critical';
-    if (percent >= warning) return 'warning';
+    return valueLevel(fraction * 100, warning, critical);
+}
+
+/**
+ * Classifies a value against warning and critical thresholds in the same unit.
+ *
+ * @param {number} value - The value, such as a percentage or a rate in Mbps.
+ * @param {number} warning - The warning threshold.
+ * @param {number} critical - The critical threshold.
+ * @returns {string} - One of normal, warning or critical.
+ */
+export function valueLevel(value, warning, critical) {
+    if (value >= critical) return 'critical';
+    if (value >= warning) return 'warning';
     return 'normal';
+}
+
+function listNames(path) {
+    const names = [];
+    const enumerator = Gio.File.new_for_path(path).enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
+    for (let info = enumerator.next_file(null); info; info = enumerator.next_file(null)) {
+        names.push(info.get_name());
+    }
+    enumerator.close(null);
+    return names;
 }
 
 function readText(path) {
@@ -277,4 +387,10 @@ function readText(path) {
  * @property {string} name - The GPU model name.
  * @property {number} used - Used VRAM in bytes.
  * @property {number} total - Total VRAM in bytes.
+ */
+
+/**
+ * @typedef {Object} NetCounters
+ * @property {number} rx - Bytes received since the interface came up.
+ * @property {number} tx - Bytes transmitted since the interface came up.
  */
