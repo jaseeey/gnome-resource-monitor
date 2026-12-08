@@ -153,10 +153,9 @@ class SensorsEditor {
     #buildRow(sensor) {
         const resource = this.#resources.get(sensor.kind);
         const total = resource?.total ?? 0;
-        const row = new Adw.ExpanderRow({
-            title: resource?.name ?? `${sensorName(sensor.kind, new Map())} · not detected`,
-            css_classes: ['sensor-row']
-        });
+        const row = new Adw.ExpanderRow({title: resource?.name ?? `${sensorName(sensor.kind, new Map())} · not detected`});
+        // Added rather than set through css_classes, which would drop libadwaita's own expander class.
+        row.add_css_class('sensor-row');
         row.add_prefix(this.#buildDragHandle(row));
         row.add_controller(this.#buildDropTarget(row));
         row.add_suffix(this.#buildRemoveButton(sensor));
@@ -175,12 +174,9 @@ class SensorsEditor {
         const source = new Gtk.DragSource({actions: Gdk.DragAction.MOVE});
         source.connect('prepare', () => Gdk.ContentProvider.new_for_value(row));
         source.connect('drag-begin', (_source, drag) => {
-            Gtk.DragIcon.get_for_drag(drag).child = new Adw.ActionRow({
-                title: row.title,
-                subtitle: row.subtitle,
-                width_request: row.get_width(),
-                css_classes: ['card']
-            });
+            const icon = new Adw.ActionRow({title: row.title, subtitle: row.subtitle, width_request: row.get_width()});
+            icon.add_css_class('card');
+            Gtk.DragIcon.get_for_drag(drag).child = icon;
         });
         handle.add_controller(source);
         return handle;
